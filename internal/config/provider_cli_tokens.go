@@ -40,6 +40,8 @@ func cliSourceKindForPlatform(platform string) tokenauth.SourceKind {
 		return tokenauth.SourceKindGitLabCLI
 	case string(platformpkg.KindForgejo), string(platformpkg.KindGitea):
 		return tokenauth.SourceKindForgejoCLI
+	case string(platformpkg.KindAzureDevOps):
+		return tokenauth.SourceKindAzureCLI
 	default:
 		return ""
 	}
@@ -56,9 +58,55 @@ func providerCLITokenForHost(platform, host string) string {
 		token, _ = GitLabCLITokenForHost(ctx, host)
 	case tokenauth.SourceKindForgejoCLI:
 		token, _ = ForgejoCLITokenForHost(ctx, host)
+	case tokenauth.SourceKindAzureCLI:
+		token, _, _ = AzureCLITokenForHost(ctx, tokenauth.Candidate{
+			Kind: tokenauth.SourceKindAzureCLI, Host: host,
+		})
 	default:
 	}
 	return token
+}
+
+// azureDevOpsResourceID is the Entra application id of Azure DevOps.
+const azureDevOpsResourceID = "499b84ac-1321-427f-aa17-267ca6975798"
+
+// AzureCLITokenForHost asks az for an Azure DevOps access token and its
+// expiry. Like the other CLI fallbacks, a missing or logged-out az, a
+// foreign host, or unexpected output is a missing credential, not an error.
+// The token is never logged or included in an error.
+func AzureCLITokenForHost(
+	ctx context.Context, candidate tokenauth.Candidate,
+) (string, time.Time, error) {
+	if candidate.Host != platformpkg.DefaultAzureDevOpsHost {
+		return "", time.Time{}, nil
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, ghAuthExecTimeout)
+		defer cancel()
+	}
+	cmd := execCommand(
+		ctx, "az", "account", "get-access-token",
+		"--resource", azureDevOpsResourceID, "-o", "json",
+	)
+	cmd.Env = append(os.Environ(),
+		"AZURE_CORE_ONLY_SHOW_ERRORS=true",
+		"AZURE_CORE_NO_COLOR=true",
+		"AZURE_CORE_COLLECT_TELEMETRY=false",
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", time.Time{}, nil
+	}
+	var parsed struct {
+		AccessToken string `json:"accessToken"`
+		ExpiresOn   int64  `json:"expires_on"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil ||
+		parsed.AccessToken == "" || parsed.ExpiresOn == 0 {
+		return "", time.Time{}, nil
+	}
+	return parsed.AccessToken, time.Unix(parsed.ExpiresOn, 0), nil
 }
 
 // GitLabCLITokenForHost returns the token glab holds for host, or "" when

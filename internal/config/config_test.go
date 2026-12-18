@@ -5361,3 +5361,15 @@ func TestParseRepoRefAzureDevOpsURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, parsedRepoRef{platform: "azuredevops", host: "dev.azure.com", owner: "example-org/Example Project", name: "widgets"}, got)
 }
+
+func TestAzureDevOpsTokenChain(t *testing.T) {
+	cfg := &Config{}
+	desc := cfg.ResolveRepoTokenSource(Repo{
+		Platform: "azuredevops", TokenEnv: "EXAMPLE_ADO_PAT",
+	})
+	assert.Equal(t, []tokenauth.Candidate{
+		{Kind: tokenauth.SourceKindEnv, EnvName: "EXAMPLE_ADO_PAT"},
+		{Kind: tokenauth.SourceKindEnv, EnvName: "KENN_FORGE_AZURE_DEVOPS_TOKEN"},
+		{Kind: tokenauth.SourceKindAzureCLI, Host: "dev.azure.com"},
+	}, desc.Candidates)
+}

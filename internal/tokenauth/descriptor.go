@@ -21,6 +21,9 @@ const (
 	// SourceKindForgejoCLI reads the token the fj (forgejo-cli) CLI stores
 	// for Host. Forgejo and Gitea hosts share it: fj speaks to both.
 	SourceKindForgejoCLI SourceKind = "forgejo_cli"
+	// SourceKindAzureCLI mints a short-lived Entra token through the az CLI.
+	// It is cached and renewed like a GitHub App token, not read per request.
+	SourceKindAzureCLI SourceKind = "azure_cli"
 )
 
 // IsCLI reports whether kind resolves through a locally authenticated
@@ -28,7 +31,7 @@ const (
 // and never count as configured credentials.
 func (k SourceKind) IsCLI() bool {
 	switch k {
-	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI:
+	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI, SourceKindAzureCLI:
 		return true
 	default:
 		return false
@@ -91,7 +94,7 @@ func (c Candidate) SafeString() string {
 		return "env:" + c.EnvName
 	case SourceKindFile:
 		return "file:" + c.FilePath
-	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI:
+	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI, SourceKindAzureCLI:
 		return fmt.Sprintf("%s:%s", c.Kind, c.Host)
 	case SourceKindGitHubApp:
 		if c.InstallationAccount != "" {
@@ -220,7 +223,7 @@ func canonicalCandidate(candidate Candidate) Candidate {
 		return Candidate{Kind: candidate.Kind, EnvName: candidate.EnvName}
 	case SourceKindFile:
 		return Candidate{Kind: candidate.Kind, FilePath: candidate.FilePath}
-	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI:
+	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI, SourceKindAzureCLI:
 		return Candidate{Kind: candidate.Kind, Host: candidate.Host}
 	case SourceKindGitHubApp:
 		return Candidate{

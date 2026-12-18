@@ -38,6 +38,7 @@ const (
 	defaultGitHubTokenEnv                  = "KENN_FORGE_GITHUB_TOKEN"
 	defaultForgejoTokenEnv                 = "KENN_FORGE_FORGEJO_TOKEN"
 	defaultGiteaTokenEnv                   = "KENN_FORGE_GITEA_TOKEN"
+	defaultAzureDevOpsTokenEnv             = "KENN_FORGE_AZURE_DEVOPS_TOKEN"
 	defaultSyncInterval                    = "5m"
 	defaultActivePRRefreshInterval         = "2m"
 	defaultActivePRHotWindow               = "0s"
@@ -3247,7 +3248,7 @@ func descriptorCredentialAvailable(desc tokenauth.Descriptor) bool {
 			if err == nil && strings.TrimSpace(secret.Value) != "" {
 				return true
 			}
-		case tokenauth.SourceKindGitHubCLI, tokenauth.SourceKindGitLabCLI, tokenauth.SourceKindForgejoCLI:
+		case tokenauth.SourceKindGitHubCLI, tokenauth.SourceKindGitLabCLI, tokenauth.SourceKindForgejoCLI, tokenauth.SourceKindAzureCLI:
 		}
 	}
 	return false
@@ -3801,6 +3802,8 @@ func defaultTokenEnvForPlatformHost(platform, host string) (string, bool) {
 		return defaultForgejoTokenEnv, host == platformpkg.DefaultForgejoHost
 	case string(platformpkg.KindGitea):
 		return defaultGiteaTokenEnv, host == platformpkg.DefaultGiteaHost
+	case string(platformpkg.KindAzureDevOps):
+		return defaultAzureDevOpsTokenEnv, host == platformpkg.DefaultAzureDevOpsHost
 	default:
 		return "", false
 	}

@@ -854,6 +854,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		GitHubCLI:  config.GitHubCLITokenForHost,
 		GitLabCLI:  config.GitLabCLITokenForHost,
 		ForgejoCLI: config.ForgejoCLITokenForHost,
+		AzureCLI:   config.AzureCLITokenForHost,
 		GitHubApp: func(
 			ctx context.Context, candidate tokenauth.Candidate,
 		) (string, time.Time, error) {

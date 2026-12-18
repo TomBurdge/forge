@@ -288,3 +288,58 @@ func TestMissingTokenErrorOmitsFilePath(t *testing.T) {
 	require.ErrorIs(err, ErrMissingToken)
 	assert.NotContains(t, err.Error(), path)
 }
+
+func azureCLITestSource(minter GitHubAppMinter, now *time.Time) *ManagedSource {
+	store := newGitHubAppTokenStore()
+	store.now = func() time.Time { return *now }
+	return newManagedSource(Descriptor{
+		Key:        Key{Platform: "azuredevops", Host: "dev.azure.com"},
+		Candidates: []Candidate{{Kind: SourceKindAzureCLI, Host: "dev.azure.com"}},
+	}, Options{AzureCLI: minter}, store)
+}
+
+func TestAzureCLITokenRefreshesBeforeExpiry(t *testing.T) {
+	require := require.New(t)
+	now := time.Unix(1_800_000_000, 0)
+	var mints int
+	src := azureCLITestSource(func(context.Context, Candidate) (string, time.Time, error) {
+		mints++
+		return fmt.Sprintf("tok-%d", mints), now.Add(time.Duration(mints) * 60 * time.Minute), nil
+	}, &now)
+
+	for range 2 {
+		token, err := src.Token(t.Context())
+		require.NoError(err)
+		require.Equal("tok-1", token)
+	}
+	require.Equal(1, mints)
+
+	now = now.Add(56 * time.Minute)
+	token, err := src.Token(t.Context())
+	require.NoError(err)
+	require.Equal("tok-2", token)
+
+	src.Invalidate("tok-2")
+	token, err = src.Token(t.Context())
+	require.NoError(err)
+	require.Equal("tok-3", token)
+}
+
+func TestAzureCLITokenUsedForMutationAuth(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	src := azureCLITestSource(func(context.Context, Candidate) (string, time.Time, error) {
+		return "tok-1", now.Add(time.Hour), nil
+	}, &now)
+	token, err := src.Token(WithMutationAuth(t.Context()))
+	require.NoError(t, err)
+	require.Equal(t, "tok-1", token)
+}
+
+func TestAzureCLIEmptyTokenIsMissingCredential(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	src := azureCLITestSource(func(context.Context, Candidate) (string, time.Time, error) {
+		return "", time.Time{}, nil
+	}, &now)
+	_, err := src.Token(t.Context())
+	require.ErrorIs(t, err, ErrMissingToken)
+}

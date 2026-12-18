@@ -31,6 +31,9 @@ type Options struct {
 	GitLabCLI  CLITokenRunner
 	ForgejoCLI CLITokenRunner
 	GitHubApp  GitHubAppMinter
+	// AzureCLI mints the az CLI token; served by the same expiring-token
+	// store as GitHubApp but, unlike app tokens, also used for mutations.
+	AzureCLI GitHubAppMinter
 }
 
 // cliRunner returns the runner serving one CLI source kind, or nil when
@@ -194,7 +197,7 @@ func (s *githubAppTokenStore) evictCompleted(candidates []Candidate) {
 	s.mu.Lock()
 	now := s.now()
 	for _, candidate := range candidates {
-		if candidate.Kind != SourceKindGitHubApp {
+		if candidate.Kind != SourceKindGitHubApp && candidate.Kind != SourceKindAzureCLI {
 			continue
 		}
 		key := canonicalCandidate(candidate)
@@ -223,7 +226,7 @@ func (s *githubAppTokenStore) invalidateToken(
 	}
 	s.mu.Lock()
 	for _, candidate := range candidates {
-		if candidate.Kind != SourceKindGitHubApp {
+		if candidate.Kind != SourceKindGitHubApp && candidate.Kind != SourceKindAzureCLI {
 			continue
 		}
 		key := canonicalCandidate(candidate)
@@ -321,6 +324,8 @@ func (s *ManagedSource) tokenFromCandidate(
 		return s.cliToken(ctx, candidate)
 	case SourceKindGitHubApp:
 		return s.githubAppToken(ctx, candidate)
+	case SourceKindAzureCLI:
+		return s.azureCLIToken(ctx, candidate)
 	default:
 		return "", false, nil
 	}
@@ -409,6 +414,26 @@ func (s *ManagedSource) githubAppToken(
 	}
 	if token == "" {
 		return "", true, nil
+	}
+	return token, true, nil
+}
+
+func (s *ManagedSource) azureCLIToken(
+	ctx context.Context,
+	candidate Candidate,
+) (string, bool, error) {
+	s.mu.Lock()
+	minter := s.options.AzureCLI
+	store := s.appTokens
+	s.mu.Unlock()
+	if minter == nil {
+		return "", true, nil
+	}
+	token, _, err := store.resolve(ctx, candidate, minter)
+	if err != nil {
+		return "", false, fmt.Errorf(
+			"azure cli token for %s: %w", candidate.Host, err,
+		)
 	}
 	return token, true, nil
 }
