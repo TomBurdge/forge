@@ -61,7 +61,7 @@ func TestIntegrationBitbucketFetchHeadFromPrivateRefOrFork(t *testing.T) {
 	}
 }
 
-func TestFetchSourceBranchMergeRequestHeadAzureDevOps(t *testing.T) {
+func TestIntegrationFetchSourceBranchMergeRequestHeadAzureDevOps(t *testing.T) {
 	const host, owner, name = "dev.azure.com", "example-org/Example Project", "widgets"
 	remote, work := setupTestRepo(t)
 	base := gitSHA(t, work, "HEAD")
