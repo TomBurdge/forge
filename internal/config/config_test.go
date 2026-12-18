@@ -5373,3 +5373,17 @@ func TestAzureDevOpsTokenChain(t *testing.T) {
 		{Kind: tokenauth.SourceKindAzureCLI, Host: "dev.azure.com"},
 	}, desc.Candidates)
 }
+
+func TestParseRepoRefAzureDevOpsSSH(t *testing.T) {
+	want := parsedRepoRef{platform: "azuredevops", host: "dev.azure.com", owner: "example-org/Example Project", name: "widgets"}
+	for _, raw := range []string{
+		"git@ssh.dev.azure.com:v3/example-org/Example%20Project/widgets",
+		"ssh://git@ssh.dev.azure.com/v3/example-org/Example%20Project/widgets",
+	} {
+		for _, configured := range []string{"", "azuredevops"} {
+			got, err := parseRepoRef(raw, configured)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%s (%q)", raw, configured)
+		}
+	}
+}

@@ -600,6 +600,10 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	if host == "" {
 		return parsedRepoRef{}, nil
 	}
+	azureSSH := host == platformpkg.AzureDevOpsSSHHost
+	if azureSSH {
+		host = platformpkg.DefaultAzureDevOpsHost
+	}
 	refPlatform, ok := platformForRepoRefHost(host, platform)
 	if !ok {
 		return parsedRepoRef{}, nil
@@ -610,7 +614,9 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
 		path = strings.TrimPrefix(path, "scm/")
 	}
-	if refPlatform == string(platformpkg.KindAzureDevOps) {
+	if azureSSH && refPlatform == string(platformpkg.KindAzureDevOps) {
+		path = platformpkg.RemoteRepoPath(platformpkg.KindAzureDevOps, host, raw)
+	} else if refPlatform == string(platformpkg.KindAzureDevOps) {
 		path = strings.Replace(path, "/_git/", "/", 1)
 	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
