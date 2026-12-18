@@ -2,7 +2,7 @@ package azuredevops
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,8 +24,10 @@ type reviewer struct {
 	UniqueName string `json:"uniqueName"`
 }
 
-// iterationContext is pullRequestThreadContext: the diff the comment was written against.
-type iterationContext struct {
+// prThreadContext is pullRequestThreadContext: the file (changeTrackingId)
+// and the diff (iterations) an inline comment was written against.
+type prThreadContext struct {
+	ChangeTrackingID int `json:"changeTrackingId"`
 	IterationContext struct {
 		First  int `json:"firstComparingIteration"`
 		Second int `json:"secondComparingIteration"`
@@ -153,21 +155,18 @@ func (c *Client) PublishDiffReviewDraft(ctx context.Context, ref platform.RepoRe
 			return nil, err
 		}
 	}
-	var iteration iterationContext
+	var iteration int
+	var tracking map[string]int
 	if len(in.Comments) > 0 {
-		its, err := request[listPage[struct {
-			ID int `json:"id"`
-		}]](ctx, c, http.MethodGet, u+"/iterations", nil)
-		if err != nil {
+		if iteration, tracking, err = c.reviewedIteration(ctx, u, in.HeadSHA); err != nil {
 			return nil, err
 		}
-		for _, it := range its.Value {
-			iteration.IterationContext.Second = max(iteration.IterationContext.Second, it.ID)
+		for _, cm := range in.Comments {
+			if _, ok := tracking[azurePath(cm.Range.Path)]; !ok {
+				err := fmt.Errorf("%s is not changed in pull request iteration %d", cm.Range.Path, iteration)
+				return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Provider: c.Platform(), PlatformHost: c.host, Field: "path", Err: err}
+			}
 		}
-		if iteration.IterationContext.Second < 1 {
-			return nil, platform.ProviderContract(c.Platform(), c.host, "pull request iterations", errNoIteration)
-		}
-		iteration.IterationContext.First = 1
 	}
 
 	review := &platform.PublishedDiffReview{SubmittedAt: time.Now().UTC()}
@@ -178,7 +177,7 @@ func (c *Client) PublishDiffReviewDraft(ctx context.Context, ref platform.RepoRe
 		}
 		return review, &platform.DiffReviewPublishPartialError{Err: err, PublishedCommentIDs: published}
 	}
-	post := func(body string, tc *threadContext, ic *iterationContext) error {
+	post := func(body string, tc *threadContext, ic *prThreadContext) error {
 		t, err := c.createThread(ctx, ref, number, body, tc, ic)
 		if err == nil && review.ProviderReviewID == "" {
 			review.ProviderReviewID = strconv.FormatInt(t.ID, 10)
@@ -186,7 +185,11 @@ func (c *Client) PublishDiffReviewDraft(ctx context.Context, ref platform.RepoRe
 		return err
 	}
 	for _, cm := range in.Comments {
-		if err := post(cm.Body, draftThreadContext(cm.Range), &iteration); err != nil {
+		// Both sides name the reviewed iteration, so the left side is the
+		// common commit that Forge's diff and LEFT line numbers refer to.
+		ic := &prThreadContext{ChangeTrackingID: tracking[azurePath(cm.Range.Path)]}
+		ic.IterationContext.First, ic.IterationContext.Second = iteration, iteration
+		if err := post(cm.Body, draftThreadContext(cm.Range), ic); err != nil {
 			return fail(err)
 		}
 		published = append(published, cm.ID)
@@ -204,10 +207,60 @@ func (c *Client) PublishDiffReviewDraft(ctx context.Context, ref platform.RepoRe
 	return review, nil
 }
 
-// draftThreadContext anchors a single-line draft comment; Azure paths start with "/".
+// reviewedIteration finds the iteration whose source commit is head (the last
+// one, if a force-push returned to it) and maps each path it changes, compared
+// with the common commit, to Azure's changeTrackingId. No such iteration means
+// the reviewed head is not the pull request's.
+func (c *Client) reviewedIteration(ctx context.Context, prURL, head string) (int, map[string]int, error) {
+	its, err := request[listPage[struct {
+		ID     int       `json:"id"`
+		Source commitRef `json:"sourceRefCommit"`
+	}]](ctx, c, http.MethodGet, prURL+"/iterations", nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	id := 0
+	for _, it := range its.Value {
+		if it.Source.CommitID == head {
+			id = max(id, it.ID)
+		}
+	}
+	if id == 0 {
+		return 0, nil, c.stale()
+	}
+	tracking := map[string]int{}
+	skip := 0
+	for range maxPages {
+		page, err := request[struct {
+			ChangeEntries []struct {
+				ChangeTrackingID int `json:"changeTrackingId"`
+				Item             struct {
+					Path string `json:"path"`
+				} `json:"item"`
+			} `json:"changeEntries"`
+			NextSkip int `json:"nextSkip"`
+		}](ctx, c, http.MethodGet, prURL+"/iterations/"+strconv.Itoa(id)+"/changes?$top=2000&$skip="+strconv.Itoa(skip), nil)
+		if err != nil {
+			return 0, nil, err
+		}
+		for _, e := range page.ChangeEntries {
+			tracking[e.Item.Path] = e.ChangeTrackingID
+		}
+		if page.NextSkip == 0 {
+			return id, tracking, nil
+		}
+		skip = page.NextSkip
+	}
+	return 0, nil, &platform.Error{Code: platform.ErrCodePageLimit, Provider: c.Platform(), PlatformHost: c.host}
+}
+
+// azurePath is a repository path in Azure's form, with a leading "/".
+func azurePath(p string) string { return "/" + strings.TrimPrefix(p, "/") }
+
+// draftThreadContext anchors a single-line draft comment.
 func draftThreadContext(r platform.DiffReviewLineRange) *threadContext {
 	pos := &filePos{Line: r.Line, Offset: 1}
-	tc := &threadContext{FilePath: "/" + strings.TrimPrefix(r.Path, "/")}
+	tc := &threadContext{FilePath: azurePath(r.Path)}
 	if strings.EqualFold(r.Side, "left") {
 		tc.LeftFileStart, tc.LeftFileEnd = pos, pos
 	} else {
@@ -215,8 +268,6 @@ func draftThreadContext(r platform.DiffReviewLineRange) *threadContext {
 	}
 	return tc
 }
-
-var errNoIteration = errors.New("pull request has no iterations")
 
 var mergeStrategies = map[string]string{"merge": "noFastForward", "squash": "squash", "rebase": "rebase"}
 

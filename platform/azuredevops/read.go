@@ -116,6 +116,11 @@ func (c *Client) mergeSettings(ctx context.Context, ref platform.RepoRef, repoID
 		s.AllowSquashMerge = s.AllowSquashMerge && p.Settings.AllowSquash
 		s.AllowRebaseMerge = s.AllowRebaseMerge && p.Settings.AllowRebase
 	}
+	// Policies that allow none of Forge's methods (legacy useSquashMerge, or
+	// semi-linear only) claim no restriction; Azure enforces them on completion.
+	if !s.AllowMergeCommit && !s.AllowSquashMerge && !s.AllowRebaseMerge {
+		return nil
+	}
 	return s
 }
 

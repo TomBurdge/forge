@@ -33,8 +33,23 @@ func writes(calls []seen) []seen {
 	return out
 }
 
+// iterationsJSON lists PR 7's iterations: the reviewed head aaa is iteration
+// 2, and a later push made iteration 3.
+const iterationsJSON = `{"count":3,"value":[{"id":1,"sourceRefCommit":{"commitId":"zzz"}},{"id":3,"sourceRefCommit":{"commitId":"ccc"}},{"id":2,"sourceRefCommit":{"commitId":"aaa"}}]}`
+
+// changesPage answers iteration 2's change list in two pages.
+func changesPage(r *http.Request) fake {
+	if r.URL.Query().Get("$top") != "2000" {
+		return fake{status: 400, body: `{"message":"unexpected $top"}`}
+	}
+	if r.URL.Query().Get("$skip") == "1" {
+		return fake{status: 200, body: `{"changeEntries":[{"changeTrackingId":5,"changeId":2,"item":{"path":"/src/widget.go"},"changeType":"edit"}],"nextSkip":0,"nextTop":0}`}
+	}
+	return fake{status: 200, body: `{"changeEntries":[{"changeTrackingId":4,"changeId":1,"item":{"path":"/docs/readme.md"},"changeType":"add"}],"nextSkip":1,"nextTop":1}`}
+}
+
 // reviewHandler answers a PR read with prs in turn (the last repeats), the
-// viewer read, votes, and thread creation.
+// viewer read, votes, thread creation, iterations, and iteration 2's changes.
 func reviewHandler(prs ...string) func(*http.Request) fake {
 	return func(r *http.Request) fake {
 		switch {
@@ -51,7 +66,9 @@ func reviewHandler(prs ...string) func(*http.Request) fake {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/threads"):
 			return fake{status: 200, body: threadOut}
 		case strings.HasSuffix(r.URL.Path, "/iterations"):
-			return fake{status: 200, body: `{"count":3,"value":[{"id":1},{"id":3},{"id":2}]}`}
+			return fake{status: 200, body: iterationsJSON}
+		case strings.HasSuffix(r.URL.Path, "/iterations/2/changes"):
+			return changesPage(r)
 		}
 		return fake{status: 404, body: `{"message":"no route"}`}
 	}
@@ -203,9 +220,12 @@ func TestPublishDraftPartialFailure(t *testing.T) {
 	assert.Equal(t, map[string]any{"line": float64(12), "offset": float64(1)}, tc["rightFileStart"])
 	assert.Equal(t, map[string]any{"line": float64(12), "offset": float64(1)}, tc["rightFileEnd"])
 	assert.NotContains(t, tc, "leftFileStart")
-	iter := first["pullRequestThreadContext"].(map[string]any)["iterationContext"].(map[string]any)
-	assert.EqualValues(t, 1, iter["firstComparingIteration"])
-	assert.EqualValues(t, 3, iter["secondComparingIteration"])
+	prc := first["pullRequestThreadContext"].(map[string]any)
+	assert.EqualValues(t, 5, prc["changeTrackingId"], "the tracking id from the second changes page")
+	iter := prc["iterationContext"].(map[string]any)
+	// Both sides name the reviewed iteration: LEFT then means the common commit.
+	assert.EqualValues(t, 2, iter["firstComparingIteration"])
+	assert.EqualValues(t, 2, iter["secondComparingIteration"])
 	left := w[1].body["threadContext"].(map[string]any)
 	assert.Equal(t, map[string]any{"line": float64(4), "offset": float64(1)}, left["leftFileStart"])
 	assert.NotContains(t, left, "rightFileStart")
@@ -228,15 +248,71 @@ func TestPublishDraftCommentsThenSummaryThenVote(t *testing.T) {
 	assert.EqualValues(t, -5, w[2].body["vote"])
 }
 
-func TestPublishDraftStaleHeadWritesNothing(t *testing.T) {
-	c, calls := recorder(t, reviewHandler(movedPR))
-	_, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
+func TestPublishDraftRejectsBeforeAnyWrite(t *testing.T) {
+	noReviewedIteration := func(r *http.Request) fake {
+		if strings.HasSuffix(r.URL.Path, "/iterations") {
+			return fake{status: 200, body: `{"value":[{"id":1,"sourceRefCommit":{"commitId":"zzz"}}]}`}
+		}
+		return reviewHandler(prJSON("7", ""))(r)
+	}
+	unknownPath := draftComment(102, "right", 3)
+	unknownPath.Range.Path = "src/other.go"
+	for _, tc := range []struct {
+		name     string
+		handle   func(*http.Request) fake
+		comments []platform.LocalDiffReviewDraftComment
+		want     error
+	}{
+		{"head moved", reviewHandler(movedPR), []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12)}, platform.ErrStaleState},
+		{"no iteration has the reviewed head", noReviewedIteration, []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12)}, platform.ErrStaleState},
+		{"path not in the iteration's changes", reviewHandler(prJSON("7", "")), []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12), unknownPath}, platform.ErrInvalidArgument},
+	} {
+		c, calls := recorder(t, tc.handle)
+		_, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
+			Body: "summary", Action: platform.ReviewActionApprove, HeadSHA: "aaa", Comments: tc.comments,
+		})
+		require.ErrorIs(t, err, tc.want, tc.name)
+		_, partial := errors.AsType[*platform.DiffReviewPublishPartialError](err)
+		assert.False(t, partial, tc.name)
+		assert.Empty(t, writes(*calls), tc.name)
+	}
+}
+
+func TestPublishDraftApproveRevokedWhenHeadMovesAfterVote(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(prJSON("7", ""), movedPR))
+	review, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
 		Action: platform.ReviewActionApprove, HeadSHA: "aaa", Comments: []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12)},
 	})
+	partial, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, []int64{101}, partial.PublishedCommentIDs)
 	require.ErrorIs(t, err, platform.ErrStaleState)
-	_, partial := errors.AsType[*platform.DiffReviewPublishPartialError](err)
-	assert.False(t, partial)
-	assert.Empty(t, writes(*calls))
+	pe, ok := errors.AsType[*platform.Error](err)
+	require.True(t, ok)
+	assert.Equal(t, "succeeded", pe.Details["revocation"])
+	require.NotNil(t, review)
+	assert.Equal(t, "408", review.ProviderReviewID)
+	w := writes(*calls)
+	require.Len(t, w, 3)
+	assert.Equal(t, prPath+"/threads", w[0].path)
+	assert.EqualValues(t, 10, w[1].body["vote"])
+	assert.EqualValues(t, 0, w[2].body["vote"])
+}
+
+func TestPublishSummaryOnly(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(prJSON("7", "")))
+	review, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
+		Body: "summary", Action: platform.ReviewActionComment, HeadSHA: "aaa",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "408", review.ProviderReviewID)
+	for _, call := range *calls {
+		assert.NotContains(t, call.path, "/iterations")
+	}
+	w := writes(*calls)
+	require.Len(t, w, 1)
+	assert.NotContains(t, w[0].body, "threadContext")
+	assert.NotContains(t, w[0].body, "pullRequestThreadContext")
 }
 
 func TestMergeSettingsFromPolicy(t *testing.T) {
@@ -259,6 +335,9 @@ func TestMergeSettingsFromPolicy(t *testing.T) {
 			policy(false, mergeTypes, `{"allowSquash":true,"allowNoFastForward":true,"allowRebase":true}`) + `,` +
 			policy(true, "0609b952-1397-4640-95ec-e00a01b2c241", `{}`) + `]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true}},
 		{"no policy", fake{status: 200, body: `{"value":[]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true, AllowMergeCommit: true, AllowRebaseMerge: true}},
+		// Neither policy allows a method Forge offers; Azure enforces it on completion.
+		{"legacy squash setting only", fake{status: 200, body: `{"value":[` + policy(true, mergeTypes, `{"useSquashMerge":true}`) + `]}`}, nil},
+		{"semi-linear only", fake{status: 200, body: `{"value":[` + policy(true, mergeTypes, `{"allowRebaseMerge":true}`) + `]}`}, nil},
 		{"failed read", fake{status: 403, body: `{}`}, nil},
 	} {
 		var query map[string][]string
