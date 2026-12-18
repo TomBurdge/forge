@@ -49,14 +49,41 @@ func TestIntegrationBitbucketFetchHeadFromPrivateRefOrFork(t *testing.T) {
 			if privateRef == "matching" {
 				sourceURL = ""
 			} // No source branch needed when the private ref matches.
-			require.NoError(t, mgr.FetchBitbucketMergeRequestHead(t.Context(), host, "PROJECT", "widgets", 7, sourceURL, "feature", head))
+			require.NoError(t, mgr.FetchSourceBranchMergeRequestHead(t.Context(), "bitbucket", host, "PROJECT", "widgets", 7, sourceURL, "feature", head))
 			mergeBase, err := mgr.MergeBase(t.Context(), "bitbucket", host, "PROJECT", "widgets", base, head)
 			require.NoError(t, err)
 			assert.Equal(t, base, mergeBase)
 			if privateRef != "matching" {
-				err = mgr.FetchBitbucketMergeRequestHead(t.Context(), host, "PROJECT", "widgets", 8, sourceURL, "feature", base)
+				err = mgr.FetchSourceBranchMergeRequestHead(t.Context(), "bitbucket", host, "PROJECT", "widgets", 8, sourceURL, "feature", base)
 				require.ErrorIs(t, err, platform.ErrStaleState)
 			}
 		})
 	}
+}
+
+func TestFetchSourceBranchMergeRequestHeadAzureDevOps(t *testing.T) {
+	const host, owner, name = "dev.azure.com", "example-org/Example Project", "widgets"
+	remote, work := setupTestRepo(t)
+	base := gitSHA(t, work, "HEAD")
+	mgr := New(t.TempDir(), nil)
+	require.NoError(t, mgr.EnsureClone(t.Context(), "azuredevops", host, owner, name, remote))
+	run(t, work, "git", "checkout", "-b", "feature")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "ado.txt"), []byte("ado content\n"), 0o644))
+	run(t, work, "git", "add", "ado.txt")
+	run(t, work, "git", "commit", "-m", "ado change")
+	head := gitSHA(t, work, "HEAD")
+	run(t, work, "git", "push", remote, "feature")
+	_, err := mgr.MergeBase(t.Context(), "azuredevops", host, owner, name, base, head)
+	require.Error(t, err)
+
+	require.NoError(t, mgr.FetchSourceBranchMergeRequestHead(t.Context(), "azuredevops", host, owner, name, 7, "", "feature", head))
+	mergeBase, err := mgr.MergeBase(t.Context(), "azuredevops", host, owner, name, base, head)
+	require.NoError(t, err)
+	assert.Equal(t, base, mergeBase)
+	dir, err := mgr.clonePathForContext(t.Context(), "azuredevops", host, owner, name)
+	require.NoError(t, err)
+	assert.Equal(t, head, gitSHA(t, dir, "refs/forge/azuredevops/pull-requests/7/head"))
+
+	err = mgr.FetchSourceBranchMergeRequestHead(t.Context(), "azuredevops", host, owner, name, 8, "", "feature", base)
+	require.ErrorIs(t, err, platform.ErrStaleState)
 }

@@ -115,12 +115,12 @@ func (s *Syncer) syncProviderMRDiff(
 		}
 	}
 	mb, err := s.clones.MergeBase(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
-	if err != nil && repoPlatform(repo) == platform.KindBitbucket {
+	if err != nil && platform.UsesSourceBranchHeadRef(repoPlatform(repo)) {
 		sourceBranch := normalized.HeadBranch
 		if normalized.HeadRepoCloneURLUnknown || normalized.HeadRepoIdentityStale {
 			sourceBranch = ""
 		}
-		fetchErr := s.clones.FetchBitbucketMergeRequestHead(ctx, host, repo.Owner, repo.Name, number, normalized.HeadRepoCloneURL, sourceBranch, normalized.PlatformHeadSHA)
+		fetchErr := s.clones.FetchSourceBranchMergeRequestHead(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, number, normalized.HeadRepoCloneURL, sourceBranch, normalized.PlatformHeadSHA)
 		if fetchErr != nil {
 			err = fmt.Errorf("fetch source head: %w", fetchErr)
 		} else {

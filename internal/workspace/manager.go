@@ -5756,8 +5756,8 @@ func fetchWorkspaceMergeRequestHeadRefWithGit(
 		return errors.New("pull-request launch specification is required for head fetch")
 	}
 	targetRef := workspaceMergeRequestHeadRef(ws)
-	if ws.Platform == string(platform.KindBitbucket) {
-		// Bitbucket Cloud exposes source branches, not synthetic pull refs.
+	if platform.UsesSourceBranchHeadRef(platform.Kind(ws.Platform)) {
+		// Bitbucket and Azure DevOps expose source branches, not synthetic pull refs.
 		// Store the fetched branch in our local pull ref for workspace consumers.
 		args := gitArgsWithoutHooks("fetch", "--no-tags", "--recurse-submodules=no")
 		refspec := "+refs/heads/" + launchSpec.Pull.HeadBranch + ":" + targetRef

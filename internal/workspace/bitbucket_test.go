@@ -28,3 +28,12 @@ func TestBitbucketFetchesSourceBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureDevOpsFetchesSourceBranch(t *testing.T) {
+	var baseArgs []string
+	runBase := func(_ context.Context, _ string, args ...string) error { baseArgs = args; return nil }
+	ws := &Workspace{Platform: "azuredevops", ItemNumber: 7}
+	spec := &WorkspaceLaunchSpec{Pull: &WorkspaceLaunchPull{HeadRepoKind: "same_repo", HeadBranch: "feature/seven"}}
+	require.NoError(t, fetchWorkspaceMergeRequestHeadRefWithGit(t.Context(), runBase, nil, "/unused", "origin", ws, spec))
+	assert.Equal(t, gitArgsWithoutHooks("fetch", "--no-tags", "--recurse-submodules=no", "origin", "+refs/heads/feature/seven:refs/pull-requests/7/from"), baseArgs)
+}
