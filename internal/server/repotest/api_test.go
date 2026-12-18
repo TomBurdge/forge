@@ -3165,3 +3165,49 @@ func TestRepositoryWebURLUsesStableIdentity(t *testing.T) {
 	rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/host/git.example.test:3000/repo/gitlab/team/service/web-url?platform_repo_id=5150", nil)
 	require.Equal(http.StatusBadGateway, rr.Code)
 }
+
+// Azure DevOps has pull requests only, so resolving a number must sync the pull
+// request on demand instead of answering 404 from the switch default.
+func TestResolveItem_SyncsUnsyncedPullRequestOnAzureDevOps(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	ctx := t.Context()
+	repoKey := platform.RepositoryUUIDKey(uuid.MustParse("33333333-3333-4333-8333-333333333333"))
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	ref := platform.RepoRef{
+		Platform: platform.KindAzureDevOps, Host: platform.DefaultAzureDevOpsHost,
+		Owner: "example-org/Example Project", Name: "widgets",
+		RepoPath: "example-org/Example Project/widgets", Key: repoKey, DefaultBranch: "main",
+	}
+	provider := &serverfake.ApiTestGitLabProvider{
+		Ref: ref,
+		MergeRequests: []platform.MergeRequest{{
+			Repo: ref, PlatformID: 77, Number: 77, Title: "Azure PR", Author: "alice", State: "open",
+			HeadBranch: "feat/az", BaseBranch: "main", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		}},
+	}
+	registry, err := platform.NewRegistry(&resolveBitbucketProvider{ApiTestGitLabProvider: provider})
+	require.NoError(err)
+	database := dbtest.Open(t)
+	_, err = reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform: string(platform.KindAzureDevOps), PlatformHost: platform.DefaultAzureDevOpsHost,
+		Owner: ref.Owner, Name: ref.Name, Key: repoKey,
+	})
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindAzureDevOps, PlatformHost: platform.DefaultAzureDevOpsHost,
+		Owner: ref.Owner, Name: ref.Name, RepoPath: ref.RepoPath, Key: repoKey,
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	client := servertest.SetupTestClient(t, srv)
+
+	resp, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
+		PathParams: &generated.ResolveRepoItemPath{Provider: "azuredevops", Owner: ref.Owner, Name: ref.Name, Number: 77},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusOK, resp.StatusCode)
+	require.NotNil(resp.JSON200)
+	require.Equal("pr", resp.JSON200.ItemType)
+}

@@ -20,3 +20,16 @@ func TestBitbucketBranchActivityURL(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureDevOpsBranchActivityURL(t *testing.T) {
+	base := "https://dev.azure.com/example-org/Example%20Project/_git/widgets"
+	for _, tc := range []struct{ name, commit, before, after, want string }{
+		{"commit", "abc123", "", "", base + "/commit/abc123"},
+		{"force push compare", "", "old", "new", base + "/branchCompare?baseVersion=GCold&targetVersion=GCnew"},
+		{"missing resulting commit", "", "old", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, branchActivityURL(db.ActivityItem{Platform: "azuredevops", RepoOwner: "example-org/Example Project", RepoName: "widgets", CommitSHA: tc.commit, BeforeSHA: tc.before, AfterSHA: tc.after}))
+		})
+	}
+}

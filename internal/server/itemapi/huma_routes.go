@@ -769,7 +769,7 @@ func (s *Handlers) ResolveItem(
 		diffErr *ghclient.DiffSyncError
 	)
 	switch providerKind {
-	case platform.KindForgejo, platform.KindGitea, platform.KindBitbucket:
+	case platform.KindForgejo, platform.KindGitea, platform.KindBitbucket, platform.KindAzureDevOps:
 		// Forgejo and Gitea share one number space across pull requests and
 		// issues, and their issue endpoint also returns pull requests. Bitbucket
 		// numbers them separately, so without a hint the pull request wins, as

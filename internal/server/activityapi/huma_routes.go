@@ -1889,6 +1889,14 @@ func branchActivityURL(it db.ActivityItem) string {
 				url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
 		}
 		return "https://" + host + "/" + repoPath + "/-/commit/" + url.PathEscape(it.CommitSHA)
+	case platform.KindAzureDevOps:
+		// Owner is "{org}/{project}"; Azure web URLs insert a _git segment.
+		base := "https://" + host + "/" + escapedRepoPath(it.RepoOwner, "") + "/_git/" + url.PathEscape(it.RepoName)
+		if it.CommitSHA == "" {
+			return base + "/branchCompare?baseVersion=GC" + url.QueryEscape(it.BeforeSHA) +
+				"&targetVersion=GC" + url.QueryEscape(it.AfterSHA)
+		}
+		return base + "/commit/" + url.PathEscape(it.CommitSHA)
 	default:
 		return ""
 	}
