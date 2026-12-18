@@ -107,7 +107,8 @@ func (c *Client) mergeSettings(ctx context.Context, ref platform.RepoRef, repoID
 	if err != nil {
 		return nil
 	}
-	s := &platform.RepositoryMergeSettings{AllowMergeCommit: true, AllowSquashMerge: true, AllowRebaseMerge: true}
+	all := platform.RepositoryMergeSettings{AllowMergeCommit: true, AllowSquashMerge: true, AllowRebaseMerge: true}
+	s := all
 	for _, p := range rows.Value {
 		if !p.IsEnabled || p.IsDeleted || p.Type.ID != mergeStrategyPolicyTypeID {
 			continue
@@ -117,11 +118,12 @@ func (c *Client) mergeSettings(ctx context.Context, ref platform.RepoRef, repoID
 		s.AllowRebaseMerge = s.AllowRebaseMerge && p.Settings.AllowRebase
 	}
 	// Policies that allow none of Forge's methods (legacy useSquashMerge, or
-	// semi-linear only) claim no restriction; Azure enforces them on completion.
+	// semi-linear only) report no restriction; Azure enforces them on
+	// completion. Not nil: nil keeps the previously stored settings.
 	if !s.AllowMergeCommit && !s.AllowSquashMerge && !s.AllowRebaseMerge {
-		return nil
+		return &all
 	}
-	return s
+	return &s
 }
 
 // ListRepositories lists one project's repositories; owner is "org/project".

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,14 +108,25 @@ func TestApproveRevokesWhenHeadMoves(t *testing.T) {
 }
 
 func TestApproveWithdrawalRestoresPriorVote(t *testing.T) {
-	waiting := prJSON("7", `{"id":"`+viewerID+`","uniqueName":"ada@example.com","vote":-5},{"id":"22222222-2222-4222-8222-222222222222","vote":10}`)
-	c, calls := recorder(t, reviewHandler(waiting, movedPR))
-	_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "aaa")
-	require.ErrorIs(t, err, platform.ErrStaleState)
-	w := writes(*calls)
-	require.Len(t, w, 2)
-	assert.EqualValues(t, 10, w[0].body["vote"])
-	assert.EqualValues(t, -5, w[1].body["vote"], "the viewer's earlier waiting-for-author vote comes back")
+	for _, tc := range []struct {
+		name         string
+		prior, after int
+	}{
+		{"waiting for author comes back", -5, -5},
+		{"rejected comes back", -10, -10},
+		// A policy may have reset votes on the push; restoring 10 would approve an unseen head.
+		{"an earlier approval is never re-applied", 10, 0},
+		{"an earlier approval with suggestions is never re-applied", 5, 0},
+	} {
+		earlier := prJSON("7", `{"id":"`+viewerID+`","uniqueName":"ada@example.com","vote":`+strconv.Itoa(tc.prior)+`},{"id":"22222222-2222-4222-8222-222222222222","vote":10}`)
+		c, calls := recorder(t, reviewHandler(earlier, movedPR))
+		_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "aaa")
+		require.ErrorIs(t, err, platform.ErrStaleState, tc.name)
+		w := writes(*calls)
+		require.Len(t, w, 2, tc.name)
+		assert.EqualValues(t, 10, w[0].body["vote"], tc.name)
+		assert.EqualValues(t, tc.after, w[1].body["vote"], tc.name)
+	}
 }
 
 func TestApproveStaleBeforeVote(t *testing.T) {
@@ -346,9 +358,10 @@ func TestMergeSettingsFromPolicy(t *testing.T) {
 			policy(false, mergeTypes, `{"allowSquash":true,"allowNoFastForward":true,"allowRebase":true}`) + `,` +
 			policy(true, "0609b952-1397-4640-95ec-e00a01b2c241", `{}`) + `]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true}},
 		{"no policy", fake{status: 200, body: `{"value":[]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true, AllowMergeCommit: true, AllowRebaseMerge: true}},
-		// Neither policy allows a method Forge offers; Azure enforces it on completion.
-		{"legacy squash setting only", fake{status: 200, body: `{"value":[` + policy(true, mergeTypes, `{"useSquashMerge":true}`) + `]}`}, nil},
-		{"semi-linear only", fake{status: 200, body: `{"value":[` + policy(true, mergeTypes, `{"allowRebaseMerge":true}`) + `]}`}, nil},
+		// Neither policy allows a method Forge offers: report no restriction (nil
+		// would keep an older stored restriction); Azure enforces it on completion.
+		{"legacy squash setting only", fake{status: 200, body: `{"value":[` + policy(true, mergeTypes, `{"useSquashMerge":true}`) + `]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true, AllowMergeCommit: true, AllowRebaseMerge: true}},
+		{"semi-linear only", fake{status: 200, body: `{"value":[` + policy(true, mergeTypes, `{"allowRebaseMerge":true}`) + `]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true, AllowMergeCommit: true, AllowRebaseMerge: true}},
 		{"failed read", fake{status: 403, body: `{}`}, nil},
 	} {
 		var query map[string][]string

@@ -50,7 +50,8 @@ func (c *Client) setVote(ctx context.Context, prURL, viewer string, vote int) (r
 
 // castVote sets the viewer's vote. Azure votes carry no commit, so an
 // approval pinned to expected is re-read afterwards and withdrawn, back to the
-// viewer's prior vote, if the head moved or cannot be read.
+// viewer's prior waiting-for-author or rejected vote, if the head moved or
+// cannot be read.
 func (c *Client) castVote(ctx context.Context, prURL, viewer string, vote int, expected string, prior int) (reviewer, error) {
 	r, err := c.setVote(ctx, prURL, viewer, vote)
 	if err != nil || vote != voteApproved || expected == "" {
@@ -60,8 +61,9 @@ func (c *Client) castVote(ctx context.Context, prURL, viewer string, vote int, e
 	if err == nil && p.SourceHead.CommitID == expected {
 		return r, nil
 	}
-	// The withdrawal must run even if the caller has gone.
-	_, revokeErr := c.setVote(context.WithoutCancel(ctx), prURL, viewer, prior)
+	// The withdrawal must run even if the caller has gone. An earlier approval
+	// is not put back: a policy may have reset it on the push that moved the head.
+	_, revokeErr := c.setVote(context.WithoutCancel(ctx), prURL, viewer, min(prior, voteNone))
 	revocation := "succeeded"
 	if revokeErr != nil {
 		revocation = "failed"
