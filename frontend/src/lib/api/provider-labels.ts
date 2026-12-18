@@ -6,6 +6,7 @@ const displayLabels: Record<string, string> = {
   forgejo: "Forgejo",
   gitea: "Gitea",
   bitbucket: "Bitbucket",
+  azuredevops: "Azure DevOps",
 };
 
 // providerDisplayLabel maps a provider key to its user-facing label.

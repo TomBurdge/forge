@@ -74,4 +74,19 @@ describe("Bitbucket source links", () => {
       ),
     ).toBe(expected);
   });
+
+  it("builds Azure DevOps file URLs pinned to the commit", () => {
+    expect(
+      buildForgeHref(
+        {
+          provider: "azuredevops",
+          owner: "example-org/Example Project",
+          name: "widgets",
+          repoPath: "example-org/Example Project/widgets",
+        },
+        { type: "branch", name: "main", sha: "abc", stale: false },
+        "src/a b.ts",
+      ),
+    ).toBe("https://dev.azure.com/example-org/Example%20Project/_git/widgets?path=/src/a%20b.ts&version=GCabc");
+  });
 });

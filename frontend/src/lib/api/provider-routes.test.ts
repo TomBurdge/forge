@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { providerActionsPath, type ProviderRouteRef } from "./provider-routes.js";
+import {
+  canonicalProvider,
+  providerActionsPath,
+  providerDefaultHost,
+  type ProviderRouteRef,
+} from "./provider-routes.js";
 
 const github: ProviderRouteRef = {
   provider: "gh",
@@ -38,5 +43,13 @@ describe("providerActionsPath", () => {
     expect(providerActionsPath(enterprise, "/workflows")).toBe(
       "/host/{platform_host}/actions/{provider}/{owner}/{name}/workflows",
     );
+  });
+});
+
+describe("azure devops provider", () => {
+  it("canonicalizes the ado alias and resolves the default host", () => {
+    expect(canonicalProvider("ado")).toBe("azuredevops");
+    expect(providerDefaultHost("ado")).toBe("dev.azure.com");
+    expect(providerDefaultHost("azuredevops")).toBe("dev.azure.com");
   });
 });

@@ -46,6 +46,13 @@ export const repoImportProviders: RepoImportProvider[] = [
     allowNestedOwner: false,
     ownerPatternPlaceholder: "workspace/pattern",
   },
+  {
+    id: "azuredevops",
+    label: providerDisplayLabel("azuredevops"),
+    defaultHost: "dev.azure.com",
+    allowNestedOwner: true,
+    ownerPatternPlaceholder: "organization/project/pattern",
+  },
 ];
 
 export function repoImportProvider(id: string): RepoImportProvider {

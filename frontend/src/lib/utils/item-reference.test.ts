@@ -104,3 +104,21 @@ describe("item reference hrefs", () => {
     expect(itemReferenceAnchorAttributes(ref)).toContain('href="/forge/pulls/github/acme/widgets/5"');
   });
 });
+
+describe("azure devops item URLs", () => {
+  const ref = {
+    provider: "azuredevops",
+    owner: "example-org/Example Project",
+    name: "widgets",
+    repoPath: "example-org/Example Project/widgets",
+    number: 7,
+    itemType: "pr" as const,
+  };
+
+  it("builds the pull request URL and has no issue list", () => {
+    expect(buildCanonicalProviderItemURL(ref)).toBe(
+      "https://dev.azure.com/example-org/Example%20Project/_git/widgets/pullrequest/7",
+    );
+    expect(buildProviderIssueListURL(ref)).toBeUndefined();
+  });
+});

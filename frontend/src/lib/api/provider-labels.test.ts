@@ -7,6 +7,8 @@ describe("providerDisplayLabel", () => {
     expect(providerDisplayLabel("gitlab")).toBe("GitLab");
     expect(providerDisplayLabel("forgejo")).toBe("Forgejo");
     expect(providerDisplayLabel("gitea")).toBe("Gitea");
+    expect(providerDisplayLabel("azuredevops")).toBe("Azure DevOps");
+    expect(providerDisplayLabel("ado")).toBe("Azure DevOps");
   });
 
   it("canonicalizes shorthand and mixed-case keys", () => {

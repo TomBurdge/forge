@@ -82,6 +82,9 @@ export function buildForgeHref(
   if (value.provider === "gitlab") {
     return `https://${host}/${encodedRepo}/-/blob/${encodedRef}/${encodedPath}`;
   }
+  if (value.provider === "azuredevops") {
+    return `https://${host}/${value.owner.split("/").map(encodeURIComponent).join("/")}/_git/${encodeURIComponent(value.name)}?path=/${encodedPath}&version=GC${encodeURIComponent(ref.sha)}`;
+  }
   if (value.provider === "bitbucket") {
     if (host.toLowerCase() === "bitbucket.org") {
       return `https://${host}/${encodedRepo}/src/${encodeURIComponent(ref.sha)}/${encodedPath}`;

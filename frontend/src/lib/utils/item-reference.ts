@@ -31,6 +31,7 @@ const defaultHosts: Record<string, string> = {
   github: "github.com",
   gitlab: "gitlab.com",
   bitbucket: "bitbucket.org",
+  azuredevops: "dev.azure.com",
 };
 
 function providerHost(provider: string, platformHost: string | undefined): string | null {
@@ -49,6 +50,7 @@ export function buildProviderIssueListURL(
   ref: Pick<RepositoryRouteRef, "provider" | "platformHost" | "repoPath"> & { webURL?: string | undefined },
 ): string | undefined {
   const provider = canonicalProvider(ref.provider);
+  if (provider === "azuredevops") return undefined; // Azure DevOps repos have no issue tracker
   const host = providerHost(provider, ref.platformHost);
   const repoPath = encodeRepoPath(ref.repoPath);
   if (!host || !repoPath || (provider === "bitbucket" && host.toLowerCase() !== "bitbucket.org")) return undefined;
@@ -67,6 +69,9 @@ export function buildCanonicalProviderItemURL(ref: ResolvableItemReference): str
   if (!host || !repoPath) return undefined;
   const provider = canonicalProvider(ref.provider);
   const number = encodeURIComponent(ref.number.toString());
+  if (provider === "azuredevops") {
+    return `https://${host}/${encodeRepoPath(ref.owner)}/_git/${encodeURIComponent(ref.name)}/pullrequest/${number}`;
+  }
   if (provider === "bitbucket" && host.toLowerCase() !== "bitbucket.org") {
     return `https://${host}/projects/${encodeURIComponent(ref.owner)}/repos/${encodeURIComponent(ref.name)}/pull-requests/${number}`;
   }

@@ -30,7 +30,7 @@
   let organization = $state<string | undefined>();
   let error = $state("");
   let accountsVersion = 0;
-  const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket").map((p) => ({ value: p.id, label: p.label }));
+  const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket" && p.id !== "azuredevops").map((p) => ({ value: p.id, label: p.label }));
   async function refresh(): Promise<void> {
     const version = ++accountsVersion;
     try { const result = await listAccounts(); if (version === accountsVersion) { accounts = result.accounts; error = ""; } }

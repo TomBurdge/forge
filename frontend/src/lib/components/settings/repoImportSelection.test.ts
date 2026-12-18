@@ -86,7 +86,12 @@ describe("repo import selection helpers", () => {
       "forgejo",
       "gitea",
       "bitbucket",
+      "azuredevops",
     ]);
+    expect(repoImportProvider("azuredevops")).toMatchObject({
+      defaultHost: "dev.azure.com",
+      allowNestedOwner: true,
+    });
     expect(repoImportProvider("forgejo")).toMatchObject({
       defaultHost: "codeberg.org",
       allowNestedOwner: false,
