@@ -38,9 +38,8 @@ func (c *Client) stale() error {
 	return &platform.Error{Code: platform.ErrCodeStaleState, Provider: c.Platform(), PlatformHost: c.host}
 }
 
-func (c *Client) headSHA(ctx context.Context, prURL string) (string, error) {
-	p, err := request[pullRequest](ctx, c, http.MethodGet, prURL, nil)
-	return p.SourceHead.CommitID, err
+func (c *Client) readPR(ctx context.Context, prURL string) (pullRequest, error) {
+	return request[pullRequest](ctx, c, http.MethodGet, prURL, nil)
 }
 
 func (c *Client) setVote(ctx context.Context, prURL, viewer string, vote int) (reviewer, error) {
@@ -50,19 +49,19 @@ func (c *Client) setVote(ctx context.Context, prURL, viewer string, vote int) (r
 }
 
 // castVote sets the viewer's vote. Azure votes carry no commit, so an
-// approval pinned to expected is re-read afterwards and withdrawn if the head
-// moved or cannot be read.
-func (c *Client) castVote(ctx context.Context, prURL, viewer string, vote int, expected string) (reviewer, error) {
+// approval pinned to expected is re-read afterwards and withdrawn, back to the
+// viewer's prior vote, if the head moved or cannot be read.
+func (c *Client) castVote(ctx context.Context, prURL, viewer string, vote int, expected string, prior int) (reviewer, error) {
 	r, err := c.setVote(ctx, prURL, viewer, vote)
 	if err != nil || vote != voteApproved || expected == "" {
 		return r, err
 	}
-	head, err := c.headSHA(ctx, prURL)
-	if err == nil && head == expected {
+	p, err := c.readPR(ctx, prURL)
+	if err == nil && p.SourceHead.CommitID == expected {
 		return r, nil
 	}
 	// The withdrawal must run even if the caller has gone.
-	_, revokeErr := c.setVote(context.WithoutCancel(ctx), prURL, viewer, voteNone)
+	_, revokeErr := c.setVote(context.WithoutCancel(ctx), prURL, viewer, prior)
 	revocation := "succeeded"
 	if revokeErr != nil {
 		revocation = "failed"
@@ -75,10 +74,11 @@ func (c *Client) ApproveMergeRequest(ctx context.Context, ref platform.RepoRef, 
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
-	head, err := c.headSHA(ctx, u)
+	p, err := c.readPR(ctx, u)
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
+	head := p.SourceHead.CommitID
 	if expected != "" && head != expected {
 		return platform.MergeRequestEvent{}, c.stale()
 	}
@@ -92,7 +92,7 @@ func (c *Client) ApproveMergeRequest(ctx context.Context, ref platform.RepoRef, 
 			return platform.MergeRequestEvent{}, err
 		}
 	}
-	r, err := c.castVote(ctx, u, viewer, voteApproved, expected)
+	r, err := c.castVote(ctx, u, viewer, voteApproved, expected, p.vote(viewer))
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
@@ -140,11 +140,11 @@ func (c *Client) PublishDiffReviewDraft(ctx context.Context, ref platform.RepoRe
 	default:
 		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "action"}
 	}
-	head, err := c.headSHA(ctx, u)
+	p, err := c.readPR(ctx, u)
 	if err != nil {
 		return nil, err
 	}
-	if head != in.HeadSHA {
+	if p.SourceHead.CommitID != in.HeadSHA {
 		return nil, c.stale()
 	}
 	// Every read happens before the first write.
@@ -200,7 +200,7 @@ func (c *Client) PublishDiffReviewDraft(ctx context.Context, ref platform.RepoRe
 		}
 	}
 	if vote != voteNone {
-		if _, err := c.castVote(ctx, u, viewer, vote, in.HeadSHA); err != nil {
+		if _, err := c.castVote(ctx, u, viewer, vote, in.HeadSHA, p.vote(viewer)); err != nil {
 			return fail(err)
 		}
 	}

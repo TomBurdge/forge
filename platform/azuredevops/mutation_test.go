@@ -106,6 +106,17 @@ func TestApproveRevokesWhenHeadMoves(t *testing.T) {
 	assert.NoError(t, revokeCtxErr, "revocation must outlive the caller's context")
 }
 
+func TestApproveWithdrawalRestoresPriorVote(t *testing.T) {
+	waiting := prJSON("7", `{"id":"`+viewerID+`","uniqueName":"ada@example.com","vote":-5},{"id":"22222222-2222-4222-8222-222222222222","vote":10}`)
+	c, calls := recorder(t, reviewHandler(waiting, movedPR))
+	_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "aaa")
+	require.ErrorIs(t, err, platform.ErrStaleState)
+	w := writes(*calls)
+	require.Len(t, w, 2)
+	assert.EqualValues(t, 10, w[0].body["vote"])
+	assert.EqualValues(t, -5, w[1].body["vote"], "the viewer's earlier waiting-for-author vote comes back")
+}
+
 func TestApproveStaleBeforeVote(t *testing.T) {
 	c, calls := recorder(t, reviewHandler(movedPR))
 	_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "looks good", "aaa")

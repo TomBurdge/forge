@@ -54,6 +54,7 @@ type pullRequest struct {
 	TargetHead  commitRef `json:"lastMergeTargetCommit"`
 	MergeCommit commitRef `json:"lastMergeCommit"`
 	Reviewers   []struct {
+		ID         string `json:"id"`
 		UniqueName string `json:"uniqueName"`
 		Vote       int    `json:"vote"`
 	} `json:"reviewers"`
@@ -115,6 +116,16 @@ func (p pullRequest) normalize(ref platform.RepoRef) platform.MergeRequest {
 		closed()
 	}
 	return mr
+}
+
+// vote is the identity's current vote; 0 when it is not a reviewer.
+func (p pullRequest) vote(id string) int {
+	for _, r := range p.Reviewers {
+		if strings.EqualFold(r.ID, id) {
+			return r.Vote
+		}
+	}
+	return 0
 }
 
 func cleanCloneURL(raw string) string {
