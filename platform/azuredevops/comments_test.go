@@ -101,10 +101,17 @@ func TestReviewThreadsMapRightAndLeftRanges(t *testing.T) {
 	 {"id":2,"status":"wontFix","threadContext":{"filePath":"/src/b.go","leftFileStart":{"line":4,"offset":1},"leftFileEnd":{"line":4,"offset":9}},
 	  "comments":[{"id":1,"commentType":"text","content":"left","author":{"uniqueName":"bob@example.com"}}]},
 	 {"id":3,"comments":[{"id":1,"commentType":"text","content":"pr level"}]},
+	 {"id":5,"status":"unknown","threadContext":{"filePath":"/d.go","rightFileStart":{"line":2},"rightFileEnd":{"line":2}},
+	  "comments":[{"id":1,"commentType":"system","content":"sys"},{"id":2,"commentType":"text","isDeleted":true,"content":"gone"},{"id":3,"commentType":"text","content":"real","author":{"uniqueName":"cy@example.com"}}]},
+	 {"id":6,"threadContext":{"filePath":"/e.go","rightFileStart":{"line":2},"rightFileEnd":{"line":2}},"comments":[{"id":1,"commentType":"text","isDeleted":true,"content":"gone"}]},
 	 {"id":4,"isDeleted":true,"threadContext":{"filePath":"/c.go","rightFileStart":{"line":1},"rightFileEnd":{"line":1}},"comments":[{"id":1,"content":"x"}]}]}`}}))
 	threads, err := c.ListMergeRequestReviewThreads(t.Context(), ref, 7)
 	require.NoError(t, err)
-	require.Len(t, threads, 2)
+	require.Len(t, threads, 3)
+	assert.Equal(t, "real", threads[2].Body)
+	assert.Equal(t, "3", threads[2].ProviderCommentID)
+	assert.Equal(t, "cy@example.com", threads[2].AuthorLogin)
+	assert.False(t, threads[2].Resolved, "unknown status is unresolved")
 	r := threads[0].Range
 	assert.Equal(t, "src/a.go", r.Path)
 	assert.Equal(t, "RIGHT", r.Side)

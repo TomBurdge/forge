@@ -156,24 +156,39 @@ func (c *Client) ListMergeRequestReviewThreads(ctx context.Context, ref platform
 	web := c.webURL(ref)
 	out := []platform.MergeRequestReviewThread{}
 	for _, t := range rows.Value {
-		if t.IsDeleted || t.ThreadContext == nil || len(t.Comments) == 0 {
+		if t.IsDeleted || t.ThreadContext == nil {
+			continue
+		}
+		first, ok := firstTextComment(t)
+		if !ok {
 			continue
 		}
 		r, ok := t.ThreadContext.lineRange()
 		if !ok {
 			continue
 		}
-		first := t.Comments[0]
 		id := strconv.FormatInt(t.ID, 10)
 		out = append(out, platform.MergeRequestReviewThread{
 			Repo: ref, MergeRequestNumber: number, ProviderThreadID: id, ProviderCommentID: strconv.FormatInt(first.ID, 10),
 			Body: first.Content, AuthorLogin: first.Author.UniqueName, Range: r, CreatedAt: first.Published.UTC(), UpdatedAt: t.LastUpdated.UTC(),
 			// unverified: the discussionId deep link is not in the REST reference
 			DirectURL: web + "/pullrequest/" + strconv.Itoa(number) + "?discussionId=" + url.QueryEscape(id),
-			Resolved:  t.Status != "" && t.Status != "active" && t.Status != "pending",
+			Resolved:  resolvedStatuses[t.Status],
 		})
 	}
 	return out, nil
+}
+
+var resolvedStatuses = map[string]bool{"fixed": true, "wontFix": true, "closed": true, "byDesign": true}
+
+// firstTextComment skips deleted and system comments so a thread's body is what a person wrote.
+func firstTextComment(t thread) (comment, bool) {
+	for _, cm := range t.Comments {
+		if !cm.IsDeleted && cm.CommentType == "text" {
+			return cm, true
+		}
+	}
+	return comment{}, false
 }
 
 // lineRange prefers the right (new) side; a left-only anchor is a LEFT thread.

@@ -84,6 +84,14 @@ func CloneRepoIdentity(provider, platformHost, cloneURL string) string {
 		host = PlatformHostIdentity(platformHost)
 		repoPath = RemoteRepoPath(KindBitbucket, platformHost, cloneURL)
 	}
+	if provider == string(KindAzureDevOps) {
+		// RemoteRepoPath strips _git and decodes ssh.dev.azure.com:v3 URLs to org/project/repo.
+		if ValidateRemoteHost(KindAzureDevOps, platformHost, cloneURL) != nil {
+			return ""
+		}
+		host = PlatformHostIdentity(platformHost)
+		repoPath = RemoteRepoPath(KindAzureDevOps, platformHost, cloneURL)
+	}
 	if repoPath == "" {
 		return ""
 	}

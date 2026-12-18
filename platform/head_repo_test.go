@@ -48,3 +48,25 @@ func TestPlatformHostIdentity(t *testing.T) {
 	assert.Equal("ghe.example.com", PlatformHostIdentity("ghe.example.com:443"))
 	assert.Equal("ghe.example.com", PlatformHostIdentity("ghe.example.com"))
 }
+
+func TestAzureDevOpsHeadRepo(t *testing.T) {
+	const owner, name = "example-org/Example Project", "widgets"
+	for _, same := range []string{
+		"https://example-org@dev.azure.com/example-org/Example%20Project/_git/widgets",
+		"git@ssh.dev.azure.com:v3/example-org/Example%20Project/widgets",
+	} {
+		assert.Nil(t, HeadRepo("azuredevops", "dev.azure.com", owner, name, same), same)
+		assert.Equal(t, HeadRepoKindSameRepo, ClassifyHeadRepo("azuredevops", "dev.azure.com", owner, name, same), same)
+	}
+	for _, fork := range []string{
+		"https://dev.azure.com/example-org/Example%20Project/_git/widgets-fork",
+		"https://dev.azure.com/example-org/Other/_git/widgets",
+	} {
+		got := HeadRepo("azuredevops", "dev.azure.com", owner, name, fork)
+		if assert.NotNil(t, got, fork) {
+			assert.Equal(t, fork, *got)
+		}
+		assert.Equal(t, HeadRepoKindFork, ClassifyHeadRepo("azuredevops", "dev.azure.com", owner, name, fork), fork)
+	}
+	assert.Equal(t, HeadRepoKindUnknown, ClassifyHeadRepo("azuredevops", "dev.azure.com", owner, name, "https://other.example.com/o/p/_git/widgets"))
+}
