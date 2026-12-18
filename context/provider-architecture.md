@@ -58,6 +58,12 @@ cmd, internal/server, UI     -> neutral interfaces or DB rows only
   merge and `request_changes` return `unsupported_capability`; approve bodies
   post as a separate note first; note edits must preserve stored `thread_id`.
 
+## Azure DevOps Head Binding
+
+- Azure enforces the merge pin: a moved head is rejected at completion. Approval
+  pre-checks the head, post-verifies it, and revokes when it moved (restoring an
+  earlier non-approval vote, never an earlier approval).
+
 ## Route Model And Notifications
 
 - Declare ownership for every Huma operation in

@@ -74,7 +74,7 @@ func NewFederatedBackend(provider ProviderBackend, local LocalBackend) Backend {
 
 // RepositoryIdentity names a repository by its provider-verified key plus
 // its current route. JSON encodes the key flat as platform_repo_id, or
-// bitbucket_repository_uuid for a Bitbucket Cloud key.
+// bitbucket_repository_uuid for a Bitbucket Cloud or Azure DevOps key.
 type RepositoryIdentity struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`

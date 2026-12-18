@@ -8,7 +8,7 @@ boundaries and capabilities.
 ## Repository Identity And Catalog
 
 Repository identity is `(platform, platform_host, key)` where `key` is a
-positive integer ID for all providers except Bitbucket Cloud (repository UUID).
+positive integer ID for all providers except Bitbucket Cloud and Azure DevOps (repository UUID).
 GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
 
 - **Typed keys (`platform.RepositoryKey`):** hold `RepositoryKey` in Go (never
@@ -44,7 +44,8 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
 - **Fallback lookup order:** repo `token_file` -> repo `token_env` -> covering
   App (reads) -> owner PAT -> platform token -> default public-host env
   (`KENN_FORGE_FORGEJO_TOKEN` / `KENN_FORGE_GITEA_TOKEN`; none for `gitlab.com`)
-  -> provider CLI (`gh --hostname`, `glab config get token --host` stripping
+  -> provider CLI (`gh --hostname`, `az account get-access-token` (expiring
+  token, refreshed early), `glab config get token --host` stripping
   env overrides, `fj` `keys.json` skipping expired OAuth). CLI tokens never
   count as configured credentials and evict only on provider rejection.
 - Config reload starts newly credentialed provider hosts before resolving their configured repositories.
@@ -99,6 +100,11 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   threads stay disabled until wire-verified; validate diff fetches against
   observed head). Scope Git credential parsing to Bitbucket (colons are valid
   in other providers' tokens).
+- **Azure DevOps:** owner is `{org}/{project}` (names may contain spaces),
+  routes use `_git`, workspaces fetch the source branch (no `refs/pull/N/head`),
+  and a 302 to sign-in is an auth failure, not a redirect to follow. Comment IDs
+  pack `thread<<32 | comment`. Only `dev.azure.com`; no Server or
+  `visualstudio.com`.
 - **Markdown media:**
   - Serve markdown SVGs with a sandboxed origin and scripts disabled (including
     cache hits); key image cache by stable repo ID.

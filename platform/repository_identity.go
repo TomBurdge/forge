@@ -44,8 +44,8 @@ func (r RepositoryIdentity) Valid() bool {
 	return r.Key.IsUUID() == UsesUUIDRepositoryKey(r.Provider, r.PlatformHost)
 }
 
-// IsBitbucketCloud reports whether provider and host name Bitbucket Cloud,
-// the one provider whose repository key is a UUID.
+// IsBitbucketCloud reports whether provider and host name Bitbucket Cloud.
+// See UsesUUIDRepositoryKey for which providers key repositories by UUID.
 func IsBitbucketCloud(provider, host string) bool {
 	return strings.EqualFold(strings.TrimSpace(provider), string(KindBitbucket)) &&
 		strings.EqualFold(strings.TrimSpace(host), DefaultBitbucketHost)

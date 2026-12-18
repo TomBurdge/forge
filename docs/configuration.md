@@ -211,6 +211,7 @@ Authenticate a host with the matching CLI:
 gh auth login --hostname HOST
 glab auth login --hostname HOST
 fj --host HOST auth login
+az login
 ```
 
 Public hosts use these defaults:
@@ -221,6 +222,8 @@ Public hosts use these defaults:
 - **Gitea `gitea.com`.** `KENN_FORGE_GITEA_TOKEN`, then the Forgejo CLI.
 - **Bitbucket Cloud `bitbucket.org`.** `KENN_FORGE_BITBUCKET_TOKEN`, then
   host-scoped `BKT_*` settings.
+- **Azure DevOps `dev.azure.com`.** `KENN_FORGE_AZURE_DEVOPS_TOKEN`, then
+  `az login`.
 
 Grant read access for monitoring. Add write access only when you want comments,
 reviews, state changes, edits, or merges.
@@ -298,6 +301,50 @@ workflows, notifications, reviewer changes, or publishing review drafts. Your
 server must serve Bitbucket at the hostname root, such as
 `https://bitbucket.example.com/`. A path such as
 `https://example.com/bitbucket/` is not supported.
+
+### Azure DevOps
+
+Set `owner` to `organization/project` and `name` to the repository name. Names
+with spaces work. Forge supports `dev.azure.com`; Azure DevOps Server and
+legacy `{org}.visualstudio.com` hosts are not supported.
+
+```toml
+[[repos]]
+platform = "azuredevops"
+owner = "example-org/Example Project"
+name = "widgets"
+```
+
+Forge signs in with a personal access token (PAT) when one is set, using
+`token_env`, `token_file`, or `KENN_FORGE_AZURE_DEVOPS_TOKEN`. Otherwise it uses
+your `az login` session and renews the token before it expires. Set
+`token_env = "AZURE_DEVOPS_EXT_PAT"` to reuse the variable the `az devops`
+extension reads; a PAT saved by `az devops login` is not read. Create the PAT
+with Code (Read) to monitor, plus Code (Read & write) and Pull Request Threads
+(Read & write) to comment, vote, and merge.
+
+PAT authentication has not been verified against a live Azure DevOps
+organization.
+
+With Azure DevOps, you can follow pull requests (including Azure Repos forks),
+read diffs, comments, and CI, comment inline on the reviewed iteration, approve
+or request changes, and merge. Open workspaces from a pull request as usual.
+
+- **CI** shows commit statuses, the latest status per context, and Build policy
+  results. It is read-only.
+- **Last updated** comes from the latest comment-thread activity, because Azure
+  pull requests have no updated time.
+- **Approve** votes Approved and **request changes** votes Waiting for author;
+  vote text posts as a comment first. If the head moves during an approval,
+  Forge withdraws it.
+- **Merge** offers merge commit, squash, and rebase, following the repository's
+  "Limit merge types" policy. If the policy allows none of those, Forge offers
+  all three and Azure enforces the policy. A merge is bound to the reviewed
+  head; Azure rejects it if the branch moved.
+
+Forge does not support Boards work items as issues, notifications, labels,
+draft conversion, reviewer changes, editing pull requests, abandon or
+reactivate, auto-complete, pipeline controls, or historical archives.
 
 ### GitHub credentials by owner
 
