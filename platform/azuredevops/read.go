@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode/utf16"
 	"uuid"
 
 	"go.kenn.io/forge/platform"
@@ -159,6 +159,15 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref platform.RepoRef, numb
 	return c.mergeRequest(ctx, ref, u+"/pullRequests/"+strconv.Itoa(number), p, new(bool))
 }
 
+// utf16Len counts UTF-16 code units, which is what the .NET service truncates by (unverified).
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
 // listDescriptionLimit is where Azure truncates descriptions in list results.
 const listDescriptionLimit = 400
 
@@ -177,7 +186,7 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if utf8.RuneCountInString(p.Description) >= listDescriptionLimit {
+		if utf16Len(p.Description) >= listDescriptionLimit {
 			full, err := request[pullRequest](ctx, c, http.MethodGet, u+"/pullrequests/"+strconv.Itoa(p.ID), nil)
 			if err != nil {
 				return nil, err
@@ -253,10 +262,19 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	if err != nil {
 		return nil, err
 	}
+	var matches []pullRequest
 	for _, p := range active {
-		if p.SourceHead.CommitID != sha {
-			continue
+		if p.SourceHead.CommitID == sha {
+			matches = append(matches, p)
 		}
+	}
+	// Statuses and Build policies belong to one PR (policies to its target
+	// branch); with several PRs on one head we cannot tell which the caller
+	// means, so only commit statuses are returned.
+	if len(matches) != 1 {
+		return checks, nil
+	}
+	for _, p := range matches {
 		prURL := u + "/pullRequests/" + strconv.Itoa(p.ID)
 		statuses, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, prURL+"/statuses", nil)
 		if err != nil {

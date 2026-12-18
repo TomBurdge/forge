@@ -213,6 +213,24 @@ func TestListCIChecksIncludesPullRequestScopedChecks(t *testing.T) {
 	assert.Contains(t, policyURL, "api-version=7.1-preview.1")
 }
 
+func TestListCIChecksSkipsPullRequestChecksWhenHeadIsShared(t *testing.T) {
+	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/commits/aaa/statuses"):
+			return fake{status: 200, body: `{"value":[{"id":1,"state":"succeeded","context":{"name":"lint"}}]}`}
+		case strings.HasSuffix(r.URL.Path, "/pullrequests"):
+			return fake{status: 200, body: `{"value":[` + prJSON("7", "") + `,` + prJSON("8", "") + `]}`}
+		case strings.HasSuffix(r.URL.Path, "/policy/evaluations"):
+			return fake{status: 200, body: `{"value":[{"evaluationId":"e1","status":"rejected","configuration":{"isBlocking":true,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241"}}}]}`}
+		}
+		return fake{status: 200, body: `{"value":[]}`}
+	})
+	checks, err := c.ListCIChecks(t.Context(), ref, "aaa")
+	require.NoError(t, err)
+	require.Len(t, checks, 1, "ambiguous head: commit statuses only")
+	assert.Equal(t, "lint", checks[0].Name)
+}
+
 func TestReadsLeaveCIStatusEmpty(t *testing.T) {
 	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{
 		"/pullrequests/7":         {status: 200, body: prJSON("7", "")},
@@ -244,7 +262,10 @@ func TestActivityFromThreads(t *testing.T) {
 func TestListFetchesFullDescriptionOnlyWhenTruncated(t *testing.T) {
 	long := strings.Repeat("x", 400)
 	full := long + " and the rest"
-	listBody := strings.Replace(prJSON("1", ""), `"description":"body"`, `"description":"`+long+`"`, 1) + "," + prJSON("2", "")
+	// 199 emoji (2 UTF-16 units each) + 2 letters = 400 units but only 201 runes.
+	emoji := strings.Repeat("\U0001F600", 199) + "ab"
+	listBody := strings.Replace(prJSON("1", ""), `"description":"body"`, `"description":"`+long+`"`, 1) + "," + prJSON("2", "") + "," +
+		strings.Replace(prJSON("3", ""), `"description":"body"`, `"description":"`+emoji+`"`, 1)
 	var singles []string
 	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
 		switch {
@@ -253,6 +274,9 @@ func TestListFetchesFullDescriptionOnlyWhenTruncated(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/pullrequests/1"):
 			singles = append(singles, r.URL.Path)
 			return fake{status: 200, body: strings.Replace(prJSON("1", ""), `"description":"body"`, `"description":"`+full+`"`, 1)}
+		case strings.HasSuffix(r.URL.Path, "/pullrequests/3"):
+			singles = append(singles, r.URL.Path)
+			return fake{status: 200, body: strings.Replace(prJSON("3", ""), `"description":"body"`, `"description":"`+emoji+`FULL"`, 1)}
 		case strings.HasSuffix(r.URL.Path, "/threads"):
 			return fake{status: 200, body: `{"value":[]}`}
 		}
@@ -260,10 +284,11 @@ func TestListFetchesFullDescriptionOnlyWhenTruncated(t *testing.T) {
 	})
 	mrs, err := c.ListOpenMergeRequests(t.Context(), ref)
 	require.NoError(t, err)
-	require.Len(t, mrs, 2)
+	require.Len(t, mrs, 3)
+	assert.Equal(t, emoji+"FULL", mrs[2].Body, "truncation counts UTF-16 units")
 	assert.Equal(t, full, mrs[0].Body)
 	assert.Equal(t, "body", mrs[1].Body)
-	assert.Len(t, singles, 1)
+	assert.Len(t, singles, 2)
 }
 
 func TestAbandonedIsClosed(t *testing.T) {
