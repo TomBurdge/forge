@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/forge/platform"
@@ -26,6 +27,10 @@ type Client struct {
 	baseURL string
 	http    *http.Client
 	rate    platform.RateObserver
+	source  platform.CredentialSource
+
+	viewerMu sync.Mutex
+	viewers  map[viewerKey]viewer
 }
 
 func NewClient(host string, source platform.CredentialSource, transport http.RoundTripper, rate platform.RateObserver) (*Client, error) {
@@ -33,7 +38,7 @@ func NewClient(host string, source platform.CredentialSource, transport http.Rou
 		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "platform_host"}
 	}
 	base := "https://" + host
-	return &Client{host: host, baseURL: base, rate: rate, http: &http.Client{
+	return &Client{host: host, baseURL: base, rate: rate, source: source, http: &http.Client{
 		Timeout: 30 * time.Second,
 		// A redirect means Azure sent us to a sign-in page; surface it as a 3xx.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -56,14 +61,25 @@ func setAuthHeader(r *http.Request, token string) {
 func (*Client) Platform() platform.Kind { return platform.KindAzureDevOps }
 func (c *Client) Host() string          { return c.host }
 func (*Client) Capabilities() platform.Capabilities {
-	return platform.Capabilities{ReadRepositories: true}
+	return platform.Capabilities{ReadRepositories: true, ReadMergeRequests: true, ReadComments: true, ReadCI: true, ReadAuthenticatedUser: true}
 }
 
 // orgURL is the organization-level API root.
-//
-//nolint:unused // used by the PR reads in the next change
 func (c *Client) orgURL(org string) string {
 	return c.baseURL + "/" + url.PathEscape(org) + "/_apis"
+}
+
+// projectURL validates ref's owner ("org/project") and returns the project API root.
+// It checks only platform, host, and owner so project-level calls need no repo name.
+func (c *Client) projectURL(ref platform.RepoRef) (string, error) {
+	if ref.Platform != c.Platform() || ref.Host != c.host {
+		return "", &platform.Error{Code: platform.ErrCodeInvalidRepoRef}
+	}
+	parts := strings.Split(ref.Owner, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", &platform.Error{Code: platform.ErrCodeInvalidRepoRef}
+	}
+	return c.baseURL + "/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/_apis", nil
 }
 
 // repoURL validates ref and returns its Git repository API URL.
@@ -71,14 +87,11 @@ func (c *Client) repoURL(ref platform.RepoRef) (string, error) {
 	if err := platform.ValidateCanonicalRepoRef(ref); err != nil {
 		return "", err
 	}
-	if ref.Platform != c.Platform() || ref.Host != c.host {
-		return "", &platform.Error{Code: platform.ErrCodeInvalidRepoRef}
+	u, err := c.projectURL(ref)
+	if err != nil {
+		return "", err
 	}
-	org, project, ok := strings.Cut(ref.Owner, "/")
-	if !ok {
-		return "", &platform.Error{Code: platform.ErrCodeInvalidRepoRef}
-	}
-	return c.baseURL + "/" + url.PathEscape(org) + "/" + url.PathEscape(project) + "/_apis/git/repositories/" + url.PathEscape(ref.Name), nil
+	return u + "/git/repositories/" + url.PathEscape(ref.Name), nil
 }
 
 type apiError struct {
@@ -149,7 +162,7 @@ func (c *Client) statusError(resp *http.Response) error {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		code = platform.ErrCodeRateLimited
 	default:
-		return errors.New("azure devops: " + resp.Status)
+		code = platform.ErrCodeTransient
 	}
 	msg := resp.Status
 	if detail.Message != "" {
@@ -164,8 +177,6 @@ type listPage[T any] struct {
 
 // pages reads a $top/$skip list to completion: a short page ends it. Lists
 // that Azure returns unpaged (repositories) use request directly.
-//
-//nolint:unused // used by the PR list in the next change
 func pages[T any](ctx context.Context, c *Client, rawURL string) ([]T, error) {
 	rows := []T{}
 	sep := "?"
