@@ -1,0 +1,289 @@
+package azuredevops_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/platform"
+)
+
+const (
+	prPath      = "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7"
+	viewerID    = "11111111-1111-4111-8111-111111111111"
+	reviewerOut = `{"id":"` + viewerID + `","uniqueName":"ada@example.com","vote":10}`
+	threadOut   = `{"id":408,"comments":[` + commentJSON + `]}`
+)
+
+// movedPR is PR 7 after a push moved its head from aaa to ccc.
+var movedPR = strings.Replace(prJSON("7", ""), `"commitId":"aaa"`, `"commitId":"ccc"`, 1)
+
+// writes keeps the non-GET requests: the ones that change the pull request.
+func writes(calls []seen) []seen {
+	var out []seen
+	for _, c := range calls {
+		if c.method != http.MethodGet {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// reviewHandler answers a PR read with prs in turn (the last repeats), the
+// viewer read, votes, and thread creation.
+func reviewHandler(prs ...string) func(*http.Request) fake {
+	return func(r *http.Request) fake {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/connectionData"):
+			return fake{status: 200, body: connectionJSON}
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pullRequests/7"):
+			pr := prs[0]
+			if len(prs) > 1 {
+				prs = prs[1:]
+			}
+			return fake{status: 200, body: pr}
+		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/reviewers/"):
+			return fake{status: 200, body: reviewerOut}
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/threads"):
+			return fake{status: 200, body: threadOut}
+		case strings.HasSuffix(r.URL.Path, "/iterations"):
+			return fake{status: 200, body: `{"count":3,"value":[{"id":1},{"id":3},{"id":2}]}`}
+		}
+		return fake{status: 404, body: `{"message":"no route"}`}
+	}
+}
+
+func TestApproveRevokesWhenHeadMoves(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reads := 0
+	var revokeCtxErr error
+	handle := reviewHandler(prJSON("7", ""), movedPR)
+	c, calls := recorder(t, func(r *http.Request) fake {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pullRequests/7") {
+			if reads++; reads == 2 {
+				cancel() // the caller gives up while the approval is being verified
+			}
+		}
+		if r.Method == http.MethodPut && reads == 2 {
+			revokeCtxErr = r.Context().Err()
+		}
+		return handle(r)
+	})
+	_, err := c.ApproveMergeRequest(ctx, ref, 7, "", "aaa")
+	require.ErrorIs(t, err, platform.ErrStaleState)
+	var pe *platform.Error
+	require.ErrorAs(t, err, &pe)
+	assert.Equal(t, "succeeded", pe.Details["revocation"])
+
+	w := writes(*calls)
+	require.Len(t, w, 2)
+	assert.Equal(t, prPath+"/reviewers/"+viewerID, w[0].path)
+	assert.EqualValues(t, 10, w[0].body["vote"])
+	assert.Equal(t, prPath+"/reviewers/"+viewerID, w[1].path)
+	assert.EqualValues(t, 0, w[1].body["vote"])
+	assert.NoError(t, revokeCtxErr, "revocation must outlive the caller's context")
+}
+
+func TestApproveStaleBeforeVote(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(movedPR))
+	_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "looks good", "aaa")
+	require.ErrorIs(t, err, platform.ErrStaleState)
+	assert.Empty(t, writes(*calls))
+}
+
+func TestApprovePostsBodyFirst(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(prJSON("7", "")))
+	ev, err := c.ApproveMergeRequest(t.Context(), ref, 7, "looks good", "aaa")
+	require.NoError(t, err)
+	w := writes(*calls)
+	require.Len(t, w, 2)
+	assert.Equal(t, prPath+"/threads", w[0].path)
+	assert.Equal(t, "looks good", w[0].body["comments"].([]any)[0].(map[string]any)["content"])
+	assert.NotContains(t, w[0].body, "threadContext")
+	assert.Equal(t, prPath+"/reviewers/"+viewerID, w[1].path)
+	assert.EqualValues(t, 10, w[1].body["vote"])
+	assert.Equal(t, "review", ev.EventType)
+	assert.Equal(t, "approved", ev.Summary)
+	assert.Equal(t, "ada@example.com", ev.Author)
+	assert.Equal(t, ev.DedupeKey, ev.PlatformExternalID)
+}
+
+func TestRequestChangesVotesWaitingForAuthor(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(prJSON("7", "")))
+	require.NoError(t, c.RequestChanges(t.Context(), ref, 7, "please fix", "aaa"))
+	w := writes(*calls)
+	require.Len(t, w, 2)
+	assert.Equal(t, prPath+"/threads", w[0].path)
+	assert.Equal(t, http.MethodPut, w[1].method)
+	assert.Equal(t, prPath+"/reviewers/"+viewerID, w[1].path)
+	assert.EqualValues(t, -5, w[1].body["vote"])
+}
+
+const completedPR = `{"pullRequestId":7,"status":"completed","lastMergeSourceCommit":{"commitId":"aaa"},"lastMergeCommit":{"commitId":"mmm"}}`
+
+func TestMergeSendsPinAndStrategy(t *testing.T) {
+	for method, strategy := range map[string]string{"squash": "squash", "merge": "noFastForward", "rebase": "rebase"} {
+		c, calls := recorder(t, func(*http.Request) fake { return fake{status: 200, body: completedPR} })
+		res, err := c.MergeMergeRequest(t.Context(), ref, 7, "Add widget", "Details here\n", method, "aaa", true)
+		require.NoError(t, err, method)
+		assert.Equal(t, platform.MergeResult{Merged: true, SHA: "mmm"}, res, method)
+		require.Len(t, *calls, 1, method)
+		got := (*calls)[0]
+		assert.Equal(t, http.MethodPatch, got.method)
+		assert.Equal(t, prPath, got.path)
+		assert.Equal(t, "completed", got.body["status"])
+		assert.Equal(t, "aaa", got.body["lastMergeSourceCommit"].(map[string]any)["commitId"])
+		opts := got.body["completionOptions"].(map[string]any)
+		assert.Equal(t, strategy, opts["mergeStrategy"], method)
+		assert.Equal(t, "Add widget\n\nDetails here", opts["mergeCommitMessage"])
+		assert.NotContains(t, opts, "bypassPolicy")
+	}
+}
+
+func TestMergeReportsUncompletedPR(t *testing.T) {
+	c, _ := recorder(t, func(*http.Request) fake { return fake{status: 200, body: prJSON("7", "")} })
+	res, err := c.MergeMergeRequest(t.Context(), ref, 7, "t", "", "merge", "aaa", false)
+	require.NoError(t, err)
+	assert.False(t, res.Merged)
+}
+
+func TestMergeStaleConflict(t *testing.T) {
+	c, _ := recorder(t, func(*http.Request) fake {
+		return fake{status: 409, body: `{"typeKey":"GitPullRequestStaleException","message":"TF401192: The source branch has been modified since the last merge attempt."}`}
+	})
+	_, err := c.MergeMergeRequest(t.Context(), ref, 7, "t", "", "squash", "aaa", false)
+	require.ErrorIs(t, err, platform.ErrStaleState)
+}
+
+func TestMergeRejectsUnknownMethodAndEmptyPin(t *testing.T) {
+	c, calls := recorder(t, func(*http.Request) fake { return fake{status: 200, body: completedPR} })
+	_, err := c.MergeMergeRequest(t.Context(), ref, 7, "t", "", "fast-forward", "aaa", false)
+	require.ErrorIs(t, err, platform.ErrInvalidArgument)
+	_, err = c.MergeMergeRequest(t.Context(), ref, 7, "t", "", "squash", "", false)
+	require.ErrorIs(t, err, platform.ErrInvalidArgument)
+	assert.Empty(t, *calls)
+}
+
+func draftComment(id int64, side string, line int) platform.LocalDiffReviewDraftComment {
+	return platform.LocalDiffReviewDraftComment{ID: id, Body: "note", Range: platform.DiffReviewLineRange{Path: "src/widget.go", Side: side, Line: line, DiffHeadSHA: "aaa"}}
+}
+
+func TestPublishDraftPartialFailure(t *testing.T) {
+	posts := 0
+	handle := reviewHandler(prJSON("7", ""))
+	c, calls := recorder(t, func(r *http.Request) fake {
+		if r.Method == http.MethodPost {
+			if posts++; posts == 2 {
+				return fake{status: 400, body: `{"message":"bad position"}`}
+			}
+		}
+		return handle(r)
+	})
+	review, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
+		Body: "summary", Action: platform.ReviewActionApprove, HeadSHA: "aaa",
+		Comments: []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12), draftComment(102, "left", 4), draftComment(103, "right", 20)},
+	})
+	partial, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, []int64{101}, partial.PublishedCommentIDs)
+	require.ErrorIs(t, err, platform.ErrInvalidArgument)
+	require.NotNil(t, review)
+	assert.Equal(t, "408", review.ProviderReviewID)
+
+	w := writes(*calls)
+	require.Len(t, w, 2, "nothing is written after the failed comment")
+	first := w[0].body
+	tc := first["threadContext"].(map[string]any)
+	assert.Equal(t, "/src/widget.go", tc["filePath"])
+	assert.Equal(t, map[string]any{"line": float64(12), "offset": float64(1)}, tc["rightFileStart"])
+	assert.Equal(t, map[string]any{"line": float64(12), "offset": float64(1)}, tc["rightFileEnd"])
+	assert.NotContains(t, tc, "leftFileStart")
+	iter := first["pullRequestThreadContext"].(map[string]any)["iterationContext"].(map[string]any)
+	assert.EqualValues(t, 1, iter["firstComparingIteration"])
+	assert.EqualValues(t, 3, iter["secondComparingIteration"])
+	left := w[1].body["threadContext"].(map[string]any)
+	assert.Equal(t, map[string]any{"line": float64(4), "offset": float64(1)}, left["leftFileStart"])
+	assert.NotContains(t, left, "rightFileStart")
+}
+
+func TestPublishDraftCommentsThenSummaryThenVote(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(prJSON("7", "")))
+	review, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
+		Body: "summary", Action: platform.ReviewActionRequestChanges, HeadSHA: "aaa",
+		Comments: []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "408", review.ProviderReviewID)
+	w := writes(*calls)
+	require.Len(t, w, 3)
+	assert.Contains(t, w[0].body, "threadContext")
+	assert.NotContains(t, w[1].body, "threadContext")
+	assert.Equal(t, "summary", w[1].body["comments"].([]any)[0].(map[string]any)["content"])
+	assert.Equal(t, prPath+"/reviewers/"+viewerID, w[2].path)
+	assert.EqualValues(t, -5, w[2].body["vote"])
+}
+
+func TestPublishDraftStaleHeadWritesNothing(t *testing.T) {
+	c, calls := recorder(t, reviewHandler(movedPR))
+	_, err := c.PublishDiffReviewDraft(t.Context(), ref, 7, platform.PublishDiffReviewDraftInput{
+		Action: platform.ReviewActionApprove, HeadSHA: "aaa", Comments: []platform.LocalDiffReviewDraftComment{draftComment(101, "right", 12)},
+	})
+	require.ErrorIs(t, err, platform.ErrStaleState)
+	_, partial := errors.AsType[*platform.DiffReviewPublishPartialError](err)
+	assert.False(t, partial)
+	assert.Empty(t, writes(*calls))
+}
+
+func TestMergeSettingsFromPolicy(t *testing.T) {
+	const policyPath = "/example-org/Example Project/_apis/git/policy/configurations"
+	policy := func(enabled bool, typeID, settings string) string {
+		e := "false"
+		if enabled {
+			e = "true"
+		}
+		return `{"id":1,"isEnabled":` + e + `,"isBlocking":true,"type":{"id":"` + typeID + `"},"settings":` + settings + `}`
+	}
+	const mergeTypes = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab"
+	for _, tc := range []struct {
+		name     string
+		policies fake
+		want     *platform.RepositoryMergeSettings
+	}{
+		{"squash only", fake{status: 200, body: `{"value":[` +
+			policy(true, mergeTypes, `{"allowSquash":true,"allowNoFastForward":false,"allowRebase":false}`) + `,` +
+			policy(false, mergeTypes, `{"allowSquash":true,"allowNoFastForward":true,"allowRebase":true}`) + `,` +
+			policy(true, "0609b952-1397-4640-95ec-e00a01b2c241", `{}`) + `]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true}},
+		{"no policy", fake{status: 200, body: `{"value":[]}`}, &platform.RepositoryMergeSettings{AllowSquashMerge: true, AllowMergeCommit: true, AllowRebaseMerge: true}},
+		{"failed read", fake{status: 403, body: `{}`}, nil},
+	} {
+		var query map[string][]string
+		c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+			if r.URL.Path == policyPath {
+				query = r.URL.Query()
+				return tc.policies
+			}
+			return fake{status: 200, body: repoJSON}
+		})
+		repo, err := c.GetRepository(t.Context(), ref)
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, tc.want, repo.MergeSettings, tc.name)
+		assert.Equal(t, []string{"05fb47b8-fcd5-419c-9a5a-12c645fbe387"}, query["repositoryId"], tc.name)
+		assert.Equal(t, []string{"refs/heads/main"}, query["refName"], tc.name)
+		assert.Equal(t, []string{mergeTypes}, query["policyType"], tc.name)
+	}
+}
+
+func TestReviewAndMergeCapabilities(t *testing.T) {
+	caps := newClient(t, &credential{tokens: []string{"p"}}, router(nil)).Capabilities()
+	assert.Equal(t, platform.Capabilities{
+		ReadRepositories: true, ReadMergeRequests: true, ReadComments: true, ReadCI: true, ReadAuthenticatedUser: true,
+		CommentMutation: true, ThreadReply: true, ReadReviewThreads: true, ReviewThreadResolution: true,
+		ReviewMutation: true, ReviewDraftMutation: true, MergeMutation: true, MutationHeadBinding: true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment, platform.ReviewActionApprove, platform.ReviewActionRequestChanges},
+	}, caps)
+}

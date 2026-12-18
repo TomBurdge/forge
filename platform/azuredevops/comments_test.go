@@ -17,7 +17,8 @@ type seen struct {
 	body         map[string]any
 }
 
-func record(t *testing.T, status int, body string) (*azuredevops.Client, *[]seen) {
+// recorder records each request's method, path, and JSON body, then answers with handle.
+func recorder(t *testing.T, handle func(*http.Request) fake) (*azuredevops.Client, *[]seen) {
 	t.Helper()
 	var calls []seen
 	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
@@ -26,12 +27,19 @@ func record(t *testing.T, status int, body string) (*azuredevops.Client, *[]seen
 			require.NoError(t, json.Unmarshal(raw, &s.body))
 		}
 		calls = append(calls, s)
+		return handle(r)
+	})
+	return c, &calls
+}
+
+func record(t *testing.T, status int, body string) (*azuredevops.Client, *[]seen) {
+	t.Helper()
+	return recorder(t, func(r *http.Request) fake {
 		if r.Method == http.MethodGet && body != "" {
 			return fake{status: 200, body: `{"id":12,"comments":[{"id":1,"content":"root"},{"id":2,"content":"r"}]}`}
 		}
 		return fake{status: status, body: body}
 	})
-	return c, &calls
 }
 
 const commentJSON = `{"id":3,"commentType":"text","content":"hi","author":{"uniqueName":"ada@example.com"},"publishedDate":"2026-01-02T03:04:05Z"}`

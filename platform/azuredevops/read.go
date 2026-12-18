@@ -70,7 +70,53 @@ func (c *Client) GetRepository(ctx context.Context, ref platform.RepoRef) (platf
 			return platform.Repository{}, platform.ProviderContract(c.Platform(), c.host, "repository identity", errors.New("repository identity changed"))
 		}
 	}
+	if repo.DefaultBranch != "" {
+		repo.MergeSettings = c.mergeSettings(ctx, ref, row.ID, repo.DefaultBranch)
+	}
 	return repo, nil
+}
+
+// mergeStrategyPolicyTypeID is Azure's "Require a merge strategy" (Limit merge
+// types) branch policy type, as used by the az devops extension.
+const mergeStrategyPolicyTypeID = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab"
+
+// mergeSettings reads the merge types the default branch's policies allow.
+// Every applicable policy is enforced, so the allowed set is their
+// intersection; no policy allows all. A failed read returns nil: the settings
+// are optional and Azure enforces the policy on merge anyway.
+func (c *Client) mergeSettings(ctx context.Context, ref platform.RepoRef, repoID, branch string) *platform.RepositoryMergeSettings {
+	project, err := c.projectURL(ref)
+	if err != nil {
+		return nil
+	}
+	q := url.Values{"repositoryId": {repoID}, "refName": {"refs/heads/" + branch}, "policyType": {mergeStrategyPolicyTypeID}}
+	// shortcut: reads the first page only; filtered by type it holds every
+	// merge-types policy a branch can have, follow continuationToken if not.
+	rows, err := request[listPage[struct {
+		IsEnabled bool `json:"isEnabled"`
+		IsDeleted bool `json:"isDeleted"`
+		Type      struct {
+			ID string `json:"id"`
+		} `json:"type"`
+		Settings struct {
+			AllowNoFastForward bool `json:"allowNoFastForward"`
+			AllowSquash        bool `json:"allowSquash"`
+			AllowRebase        bool `json:"allowRebase"`
+		} `json:"settings"`
+	}]](ctx, c, http.MethodGet, project+"/git/policy/configurations?"+q.Encode(), nil)
+	if err != nil {
+		return nil
+	}
+	s := &platform.RepositoryMergeSettings{AllowMergeCommit: true, AllowSquashMerge: true, AllowRebaseMerge: true}
+	for _, p := range rows.Value {
+		if !p.IsEnabled || p.IsDeleted || p.Type.ID != mergeStrategyPolicyTypeID {
+			continue
+		}
+		s.AllowMergeCommit = s.AllowMergeCommit && p.Settings.AllowNoFastForward
+		s.AllowSquashMerge = s.AllowSquashMerge && p.Settings.AllowSquash
+		s.AllowRebaseMerge = s.AllowRebaseMerge && p.Settings.AllowRebase
+	}
+	return s
 }
 
 // ListRepositories lists one project's repositories; owner is "org/project".

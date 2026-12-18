@@ -118,6 +118,9 @@ func TestUnauthorizedRetriesOnceWithFreshToken(t *testing.T) {
 	cred := &credential{tokens: []string{"old", "new"}}
 	var auth []string
 	c := newClient(t, cred, func(r *http.Request) fake {
+		if strings.HasSuffix(r.URL.Path, "/policy/configurations") {
+			return fake{status: 200, body: `{"value":[]}`}
+		}
 		_, p, _ := r.BasicAuth()
 		auth = append(auth, p)
 		if len(auth) == 1 {
@@ -155,6 +158,9 @@ func TestErrorMapping(t *testing.T) {
 
 func TestGetRepositoryNormalizes(t *testing.T) {
 	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+		if strings.HasSuffix(r.URL.Path, "/policy/configurations") {
+			return fake{status: 200, body: `{"value":[]}`}
+		}
 		assert.Equal(t, "dev.azure.com", r.URL.Host)
 		assert.Equal(t, "/example-org/Example%20Project/_apis/git/repositories/widgets", r.URL.EscapedPath())
 		assert.Equal(t, "7.1", r.URL.Query().Get("api-version"))

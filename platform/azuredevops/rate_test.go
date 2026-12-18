@@ -30,5 +30,5 @@ func TestRateLimitPublishesExhaustionAndRecoversOnSuccess(t *testing.T) {
 	_, err = c.GetRepository(t.Context(), ref)
 	require.NoError(t, err)
 	assert.Equal(t, -1, observer.rate.Remaining)
-	assert.Equal(t, 2, observer.requests)
+	assert.Equal(t, 3, observer.requests) // the 429, then the repository and its merge policy
 }

@@ -33,17 +33,19 @@ type newComment struct {
 	CommentType     int    `json:"commentType,omitzero"` // 1 = text
 }
 
-// createThread starts a thread; tc nil makes a PR-level comment.
-func (c *Client) createThread(ctx context.Context, ref platform.RepoRef, number int, body string, tc *threadContext) (thread, error) {
+// createThread starts a thread; tc nil makes a PR-level comment. ic names the
+// iterations an inline comment was written against.
+func (c *Client) createThread(ctx context.Context, ref platform.RepoRef, number int, body string, tc *threadContext, ic *iterationContext) (thread, error) {
 	u, err := c.prURL(ref, number)
 	if err != nil {
 		return thread{}, err
 	}
 	t, err := request[thread](ctx, c, http.MethodPost, u+"/threads", struct {
-		Comments      []newComment   `json:"comments"`
-		Status        string         `json:"status"`
-		ThreadContext *threadContext `json:"threadContext,omitzero"`
-	}{[]newComment{{Content: body, CommentType: 1}}, "active", tc})
+		Comments           []newComment      `json:"comments"`
+		Status             string            `json:"status"`
+		ThreadContext      *threadContext    `json:"threadContext,omitzero"`
+		PullRequestContext *iterationContext `json:"pullRequestThreadContext,omitzero"`
+	}{[]newComment{{Content: body, CommentType: 1}}, "active", tc, ic})
 	if err != nil {
 		return t, err
 	}
@@ -54,7 +56,7 @@ func (c *Client) createThread(ctx context.Context, ref platform.RepoRef, number 
 }
 
 func (c *Client) CreateMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, body string) (platform.MergeRequestEvent, error) {
-	t, err := c.createThread(ctx, ref, number, body, nil)
+	t, err := c.createThread(ctx, ref, number, body, nil, nil)
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
