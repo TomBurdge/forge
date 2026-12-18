@@ -56,3 +56,22 @@ func TestNormalizeKindCanonicalizesBuiltInShorthands(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(KindGitea, tea)
 }
+
+func TestAzureDevOpsMetadata(t *testing.T) {
+	assert := assert.New(t)
+	for _, raw := range []string{"ado", " AzureDevOps "} {
+		kind, err := NormalizeKind(raw)
+		require.NoError(t, err)
+		assert.Equal(KindAzureDevOps, kind)
+	}
+	host, ok := DefaultHost(KindAzureDevOps)
+	assert.True(ok)
+	assert.Equal("dev.azure.com", host)
+	assert.True(AllowsNestedOwner(KindAzureDevOps))
+	assert.False(LowercaseRepoNames(KindAzureDevOps))
+	assert.Equal("refs/pull-requests/7/from", MergeRequestHeadRef(KindAzureDevOps, 7))
+	assert.Equal("refs/pull/7/head", MergeRequestHeadRef(KindGitHub, 7))
+	assert.True(UsesSourceBranchHeadRef(KindBitbucket))
+	assert.True(UsesSourceBranchHeadRef(KindAzureDevOps))
+	assert.False(UsesSourceBranchHeadRef(KindGitLab))
+}

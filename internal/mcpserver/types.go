@@ -98,13 +98,13 @@ func (r repoFilterInput) normalize(field string) (RepositoryIdentity, error) {
 		}
 		host = meta.DefaultHost
 	}
-	if !key.IsZero() && key.IsUUID() != platform.IsBitbucketCloud(string(kind), host) {
+	if !key.IsZero() && key.IsUUID() != platform.UsesUUIDRepositoryKey(string(kind), host) {
 		if key.IsUUID() {
 			return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
-				field+"bitbucket_repository_uuid applies only to Bitbucket Cloud (bitbucket.org); use "+field+"platform_repo_id")
+				field+"bitbucket_repository_uuid applies only to Bitbucket Cloud (bitbucket.org) and Azure DevOps; use "+field+"platform_repo_id")
 		}
 		return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
-			field+"platform_repo_id is not valid for Bitbucket Cloud (bitbucket.org); use "+field+"bitbucket_repository_uuid")
+			field+"platform_repo_id is not valid for Bitbucket Cloud (bitbucket.org) or Azure DevOps; use "+field+"bitbucket_repository_uuid")
 	}
 	repoPath := strings.Trim(strings.TrimSpace(r.RepoPath), "/")
 	owner := strings.Trim(strings.TrimSpace(r.Owner), "/")

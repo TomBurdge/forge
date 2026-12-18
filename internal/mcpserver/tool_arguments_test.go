@@ -122,3 +122,20 @@ func toolResultText(result *mcp.CallToolResult) string {
 	}
 	return text.String()
 }
+
+func TestRepoFilterInputNormalizeAzureDevOpsKey(t *testing.T) {
+	identity, err := repoFilterInput{
+		Provider: "azuredevops", Owner: "example-org/Example Project", Name: "widgets",
+		BitbucketRepositoryUUID: "11111111-2222-3333-4444-555555555555",
+	}.normalize("")
+	require.NoError(t, err)
+	assert.Equal(t, "dev.azure.com", identity.PlatformHost)
+
+	_, err = repoFilterInput{
+		Provider: "azuredevops", Owner: "example-org/Example Project", Name: "widgets", PlatformRepoID: 42,
+	}.normalize("")
+	var mcpErr *Error
+	require.ErrorAs(t, err, &mcpErr)
+	assert.Equal(t, "bitbucket_repository_uuid", mcpErr.Details["field"])
+	assert.Contains(t, mcpErr.Message, "Azure DevOps")
+}

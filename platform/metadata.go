@@ -12,12 +12,24 @@ type Metadata struct {
 	DefaultHost        string
 	AllowNestedOwner   bool
 	LowercaseRepoNames bool
+	// AllowSpacesInPath permits interior U+0020 in owner and name segments.
+	AllowSpacesInPath bool
+	// OwnerDepth fixes the owner segment count; 0 is unrestricted.
+	OwnerDepth int
 }
 
 var validKindRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
 var builtInMetadata = map[Kind]Metadata{
 	KindBitbucket: {Kind: KindBitbucket, Label: "Bitbucket", DefaultHost: DefaultBitbucketHost},
+	KindAzureDevOps: {
+		Kind:              KindAzureDevOps,
+		Label:             "Azure DevOps",
+		DefaultHost:       DefaultAzureDevOpsHost,
+		AllowNestedOwner:  true,
+		AllowSpacesInPath: true,
+		OwnerDepth:        2,
+	},
 	KindGitHub: {
 		Kind:               KindGitHub,
 		Label:              "GitHub",
@@ -59,7 +71,9 @@ func NormalizeKind(raw string) (Kind, error) {
 		return KindForgejo, nil
 	case "tea":
 		return KindGitea, nil
-	case KindGitHub, KindGitLab, KindForgejo, KindGitea, KindBitbucket:
+	case "ado":
+		return KindAzureDevOps, nil
+	case KindGitHub, KindGitLab, KindForgejo, KindGitea, KindBitbucket, KindAzureDevOps:
 		return kind, nil
 	}
 	if !validKindRe.MatchString(string(kind)) {
@@ -106,17 +120,23 @@ func LowercaseRepoNames(kind Kind) bool {
 	return ok && meta.LowercaseRepoNames
 }
 
+// UsesSourceBranchHeadRef reports whether the provider has no server-side
+// ref for a merge request head, so a local ref is filled from the source branch.
+func UsesSourceBranchHeadRef(kind Kind) bool {
+	normalized, err := NormalizeKind(string(kind))
+	return err == nil && (normalized == KindBitbucket || normalized == KindAzureDevOps)
+}
+
 // MergeRequestHeadRef returns the ref used to store a merge request's
 // head commit on the given platform: GitLab serves
 // refs/merge-requests/<n>/head, while GitHub, Forgejo, and Gitea serve
-// refs/pull/<n>/head. Bitbucket uses a local ref populated from the source branch.
-// Unknown platforms fall back to the refs/pull form.
+// refs/pull/<n>/head. Bitbucket and Azure DevOps use a local ref populated
+// from the source branch. Unknown platforms fall back to the refs/pull form.
 func MergeRequestHeadRef(kind Kind, number int) string {
-	normalized, err := NormalizeKind(string(kind))
-	if err == nil && normalized == KindGitLab {
+	if normalized, err := NormalizeKind(string(kind)); err == nil && normalized == KindGitLab {
 		return fmt.Sprintf("refs/merge-requests/%d/head", number)
 	}
-	if err == nil && normalized == KindBitbucket {
+	if UsesSourceBranchHeadRef(kind) {
 		return fmt.Sprintf("refs/pull-requests/%d/from", number)
 	}
 	return fmt.Sprintf("refs/pull/%d/head", number)

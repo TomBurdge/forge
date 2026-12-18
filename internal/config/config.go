@@ -271,7 +271,7 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 			}
 			if !(platformpkg.RepositoryIdentity{Provider: provider, PlatformHost: host, Key: key}).Valid() {
 				field := "platform_repo_id"
-				if platformpkg.IsBitbucketCloud(provider, host) {
+				if platformpkg.UsesUUIDRepositoryKey(provider, host) {
 					field = "bitbucket_repository_uuid"
 				}
 				return fmt.Errorf("repo_presets[%d].repos[%d]: %s is required", i, j, field)

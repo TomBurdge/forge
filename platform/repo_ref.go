@@ -20,10 +20,10 @@ func ValidateCanonicalRepoRef(ref RepoRef) error {
 	if err := validateCanonicalRepoHost(ref.Host); err != nil {
 		return invalidCanonicalRepoRef(ref, "%v", err)
 	}
-	if err := validateCanonicalRepoOwner(ref.Owner, metadata.AllowNestedOwner); err != nil {
+	if err := validateCanonicalRepoOwner(ref.Owner, metadata); err != nil {
 		return invalidCanonicalRepoRef(ref, "%v", err)
 	}
-	if err := validateCanonicalRepoName(ref.Name); err != nil {
+	if err := validateCanonicalRepoName(ref.Name, metadata.AllowSpacesInPath); err != nil {
 		return invalidCanonicalRepoRef(ref, "%v", err)
 	}
 	if ref.RepoPath != "" && ref.RepoPath != ref.Owner+"/"+ref.Name {
@@ -119,13 +119,16 @@ func validateCanonicalRepoPort(host string) error {
 	return nil
 }
 
-func validateCanonicalRepoOwner(owner string, allowNested bool) error {
-	if err := validateCanonicalRepoPathField("owner", owner); err != nil {
+func validateCanonicalRepoOwner(owner string, metadata Metadata) error {
+	if err := validateCanonicalRepoPathField("owner", owner, metadata.AllowSpacesInPath); err != nil {
 		return err
 	}
 	parts := strings.Split(owner, "/")
-	if !allowNested && len(parts) != 1 {
+	if !metadata.AllowNestedOwner && len(parts) != 1 {
 		return fmt.Errorf("owner %q must not be nested for this platform", owner)
+	}
+	if metadata.OwnerDepth > 0 && len(parts) != metadata.OwnerDepth {
+		return fmt.Errorf("owner %q must have %d segments for this platform", owner, metadata.OwnerDepth)
 	}
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." {
@@ -135,8 +138,8 @@ func validateCanonicalRepoOwner(owner string, allowNested bool) error {
 	return nil
 }
 
-func validateCanonicalRepoName(name string) error {
-	if err := validateCanonicalRepoPathField("name", name); err != nil {
+func validateCanonicalRepoName(name string, allowSpaces bool) error {
+	if err := validateCanonicalRepoPathField("name", name, allowSpaces); err != nil {
 		return err
 	}
 	if strings.Contains(name, "/") || name == "." || name == ".." {
@@ -145,12 +148,12 @@ func validateCanonicalRepoName(name string) error {
 	return nil
 }
 
-func validateCanonicalRepoPathField(field, value string) error {
+func validateCanonicalRepoPathField(field, value string, allowSpaces bool) error {
 	if value == "" || strings.TrimSpace(value) != value {
 		return fmt.Errorf("repository %s is empty or contains surrounding whitespace", field)
 	}
 	if strings.ContainsFunc(value, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.IsSpace(r)
+		return unicode.IsControl(r) || unicode.IsSpace(r) && (!allowSpaces || r != ' ')
 	}) {
 		return fmt.Errorf("repository %s %q contains whitespace or control characters", field, value)
 	}

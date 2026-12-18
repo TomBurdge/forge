@@ -34,14 +34,14 @@ func (r RepositoryIdentity) Canonical() RepositoryIdentity {
 	return r
 }
 
-// Valid reports whether the identity is complete: Bitbucket Cloud needs a
-// UUID key, and every other provider an integer key.
+// Valid reports whether the identity is complete: Bitbucket Cloud and Azure
+// DevOps need a UUID key, and every other provider an integer key.
 func (r RepositoryIdentity) Valid() bool {
 	r = r.Canonical()
 	if r.Provider == "" || r.PlatformHost == "" || r.Key.IsZero() {
 		return false
 	}
-	return r.Key.IsUUID() == IsBitbucketCloud(r.Provider, r.PlatformHost)
+	return r.Key.IsUUID() == UsesUUIDRepositoryKey(r.Provider, r.PlatformHost)
 }
 
 // IsBitbucketCloud reports whether provider and host name Bitbucket Cloud,
@@ -49,6 +49,13 @@ func (r RepositoryIdentity) Valid() bool {
 func IsBitbucketCloud(provider, host string) bool {
 	return strings.EqualFold(strings.TrimSpace(provider), string(KindBitbucket)) &&
 		strings.EqualFold(strings.TrimSpace(host), DefaultBitbucketHost)
+}
+
+// UsesUUIDRepositoryKey reports whether the provider keys repositories by
+// UUID: Bitbucket Cloud and Azure DevOps.
+func UsesUUIDRepositoryKey(provider, host string) bool {
+	return IsBitbucketCloud(provider, host) ||
+		strings.EqualFold(strings.TrimSpace(provider), string(KindAzureDevOps))
 }
 
 // Identity returns the reference's canonical identity. It is incomplete

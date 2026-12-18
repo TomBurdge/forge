@@ -10,7 +10,8 @@ import (
 // RepositoryKey is a repository's stable provider key. GitHub, GitLab,
 // Forgejo, Gitea, and Bitbucket Data Center assign a positive integer
 // repository ID once per host and keep it across renames and transfers.
-// Bitbucket Cloud has no integer ID; its key is the repository UUID. A key
+// Bitbucket Cloud and Azure DevOps have no integer ID; their key is the
+// repository UUID. A key
 // holds exactly one of the two, and the zero value is the key of a
 // repository the provider has not verified. Compare keys with ==.
 //

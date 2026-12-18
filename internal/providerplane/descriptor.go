@@ -330,7 +330,7 @@ func (d DiffDescriptor) Validate() error {
 func validateProviderHostPair(kind platform.Kind, host string) error {
 	for _, other := range []platform.Kind{
 		platform.KindGitHub, platform.KindGitLab,
-		platform.KindForgejo, platform.KindGitea, platform.KindBitbucket,
+		platform.KindForgejo, platform.KindGitea, platform.KindBitbucket, platform.KindAzureDevOps,
 	} {
 		if other == kind {
 			continue

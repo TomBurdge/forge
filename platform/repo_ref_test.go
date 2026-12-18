@@ -104,3 +104,30 @@ func TestCanonicalRepoRefsEqualUsesFullValidatedIdentity(t *testing.T) {
 	_, err = CanonicalRepoRefsEqual(left, right)
 	require.ErrorIs(err, ErrInvalidRepoRef)
 }
+
+func TestValidateCanonicalRepoRefAzureDevOps(t *testing.T) {
+	tests := []struct {
+		owner, name string
+		wantErr     bool
+	}{
+		{"example-org/Example Project", "Example Repo", false},
+		{"example-org/widgets-project", "widgets", false},
+		{"example-org", "widgets", true},
+		{"example-org/a/b", "widgets", true},
+		{"example-org/Example Project", " widgets", true},
+		{"example-org/Example Project", "wid\tgets", true},
+	}
+	for _, tt := range tests {
+		err := ValidateCanonicalRepoRef(RepoRef{
+			Platform: KindAzureDevOps, Host: DefaultAzureDevOpsHost, Owner: tt.owner, Name: tt.name,
+		})
+		if tt.wantErr {
+			require.Error(t, err, "%q %q", tt.owner, tt.name)
+		} else {
+			require.NoError(t, err, "%q %q", tt.owner, tt.name)
+		}
+	}
+	require.Error(t, ValidateCanonicalRepoRef(RepoRef{
+		Platform: KindGitHub, Host: "github.com", Owner: "ex ample", Name: "w",
+	}))
+}
