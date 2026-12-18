@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,14 +31,40 @@ func TestPackCommentIDRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, id, other)
 
-	_, _, err = unpackCommentID(1<<32 | 1<<31 | 1) // comment half has bit 31 set
+	// Thread ids are organization-wide; the packed id must stay a JS safe integer.
+	big, err := packCommentID(3_000_000, 1)
+	require.NoError(t, err)
+	assert.Less(t, big, int64(1)<<53)
+	thread, comment, err = unpackCommentID(big)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3_000_000), thread)
+	assert.Equal(t, int64(1), comment)
+	largest, err := packCommentID(math.MaxInt32, 1<<21-1)
+	require.NoError(t, err)
+	assert.Less(t, largest, int64(1)<<53)
+
+	_, _, err = unpackCommentID(1<<32 | 1<<31 | 1) // thread half has bit 31 set
 	require.Error(t, err)
-	_, _, err = unpackCommentID(5)
+	_, _, err = unpackCommentID(5) // no comment half
+	require.Error(t, err)
+	_, _, err = unpackCommentID(1<<53 | 1) // comment half at 2^21
 	require.Error(t, err)
 	_, err = packCommentID(0, 1)
 	require.Error(t, err)
-	_, err = packCommentID(1, 1<<31)
+	_, err = packCommentID(1<<31, 1)
 	require.Error(t, err)
+	_, err = packCommentID(1, 1<<21)
+	require.Error(t, err)
+}
+
+// A pull request whose embedded repository omits webUrl still links absolutely.
+func TestPullRequestURLWithoutRepositoryWebURL(t *testing.T) {
+	var p pullRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"pullRequestId":7}`), &p))
+	r := platform.RepoRef{Platform: platform.KindAzureDevOps, Host: "dev.azure.com", Owner: "example-org/Example Project", Name: "widgets"}
+	assert.Equal(t, "https://dev.azure.com/example-org/Example%20Project/_git/widgets/pullrequest/7", p.normalize(r).URL)
+	r.WebURL = "https://dev.azure.com/example-org/Example%20Project/_git/widgets-web"
+	assert.Equal(t, r.WebURL+"/pullrequest/7", p.normalize(r).URL)
 }
 
 func TestPagesStopsOnShortPageAndFailsOnLaterError(t *testing.T) {

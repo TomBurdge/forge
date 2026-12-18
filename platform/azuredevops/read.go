@@ -255,9 +255,10 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 	return mrs, nil
 }
 
-func (c *Client) webURL(ref platform.RepoRef) string {
+// webURL is the repository's web page, built from a validated ref.
+func webURL(ref platform.RepoRef) string {
 	org, project, _ := strings.Cut(ref.Owner, "/")
-	return "https://" + c.host + "/" + url.PathEscape(org) + "/" + url.PathEscape(project) + "/_git/" + url.PathEscape(ref.Name)
+	return "https://" + ref.Host + "/" + url.PathEscape(org) + "/" + url.PathEscape(project) + "/_git/" + url.PathEscape(ref.Name)
 }
 
 func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRef, number int) ([]platform.MergeRequestEvent, error) {
@@ -269,7 +270,7 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 	if err != nil {
 		return nil, err
 	}
-	webURL := c.webURL(ref)
+	web := webURL(ref)
 	events := []platform.MergeRequestEvent{}
 	for _, t := range threads.Value {
 		// Inline threads are review comments (ListMergeRequestReviewThreads).
@@ -280,7 +281,7 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 			if cm.IsDeleted || cm.CommentType != "text" {
 				continue
 			}
-			ev, err := c.normalizeEvent(ref, webURL, number, t, cm)
+			ev, err := c.normalizeEvent(ref, web, number, t, cm)
 			if err != nil {
 				return nil, err
 			}

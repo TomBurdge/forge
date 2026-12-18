@@ -47,19 +47,30 @@ const commentJSON = `{"id":3,"commentType":"text","content":"hi","author":{"uniq
 
 func TestEditCommentTargetsThread(t *testing.T) {
 	c, calls := record(t, 200, commentJSON)
-	ev, err := c.EditMergeRequestComment(t.Context(), ref, 7, 12<<32|3, "new")
+	ev, err := c.EditMergeRequestComment(t.Context(), ref, 7, 3<<32|12, "new")
 	require.NoError(t, err)
 	got := (*calls)[len(*calls)-1]
 	assert.Equal(t, http.MethodPatch, got.method)
 	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads/12/comments/3", got.path)
 	assert.Equal(t, "new", got.body["content"])
-	assert.Equal(t, int64(12<<32|3), ev.PlatformID)
+	assert.Equal(t, int64(3<<32|12), ev.PlatformID)
 	assert.Equal(t, "12", ev.ThreadID)
 
-	require.NoError(t, c.DeleteMergeRequestComment(t.Context(), ref, 7, 12<<32|3))
+	require.NoError(t, c.DeleteMergeRequestComment(t.Context(), ref, 7, 3<<32|12))
 	got = (*calls)[len(*calls)-1]
 	assert.Equal(t, http.MethodDelete, got.method)
 	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads/12/comments/3", got.path)
+}
+
+// Azure answers a comment DELETE with 200 and no body; a non-JSON body is
+// still a failure.
+func TestDeleteCommentAcceptsEmptyOK(t *testing.T) {
+	c, calls := record(t, 200, "")
+	require.NoError(t, c.DeleteMergeRequestComment(t.Context(), ref, 7, 3<<32|12))
+	assert.Equal(t, http.MethodDelete, (*calls)[0].method)
+
+	c, _ = record(t, 200, "<html>sign in</html>")
+	require.Error(t, c.DeleteMergeRequestComment(t.Context(), ref, 7, 3<<32|12))
 }
 
 func TestCreateCommentStartsThread(t *testing.T) {
@@ -75,7 +86,7 @@ func TestCreateCommentStartsThread(t *testing.T) {
 	assert.Equal(t, "hi", first["content"])
 	assert.EqualValues(t, 0, first["parentCommentId"])
 	assert.EqualValues(t, 1, first["commentType"])
-	assert.Equal(t, int64(408<<32|1), ev.PlatformID)
+	assert.Equal(t, int64(1<<32|408), ev.PlatformID)
 }
 
 func TestReplyUsesRootComment(t *testing.T) {
@@ -118,7 +129,7 @@ func TestReviewThreadsMapRightAndLeftRanges(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, threads, 3)
 	assert.Equal(t, "real", threads[2].Body)
-	assert.Equal(t, strconv.FormatInt(5<<32|3, 10), threads[2].ProviderCommentID)
+	assert.Equal(t, strconv.FormatInt(3<<32|5, 10), threads[2].ProviderCommentID)
 	assert.Equal(t, "cy@example.com", threads[2].AuthorLogin)
 	assert.False(t, threads[2].Resolved, "unknown status is unresolved")
 	r := threads[0].Range
@@ -158,12 +169,12 @@ func TestReviewThreadsKeepEveryInlineCommentOnce(t *testing.T) {
 		ids[th.ProviderCommentID] = true
 	}
 	assert.Len(t, ids, 3, "comment ids must be unique across threads")
-	assert.Equal(t, strconv.FormatInt(21<<32|1, 10), threads[0].ProviderCommentID)
-	assert.Equal(t, strconv.FormatInt(22<<32|1, 10), threads[2].ProviderCommentID)
+	assert.Equal(t, strconv.FormatInt(1<<32|21, 10), threads[0].ProviderCommentID)
+	assert.Equal(t, strconv.FormatInt(1<<32|22, 10), threads[2].ProviderCommentID)
 
 	reply := threads[1]
 	assert.Equal(t, "21", reply.ProviderThreadID)
-	assert.Equal(t, strconv.FormatInt(21<<32|2, 10), reply.ProviderCommentID)
+	assert.Equal(t, strconv.FormatInt(2<<32|21, 10), reply.ProviderCommentID)
 	assert.Equal(t, "reply a", reply.Body)
 	assert.Equal(t, "bob@example.com", reply.AuthorLogin)
 	assert.Equal(t, threads[0].Range, reply.Range, "a reply sits on its thread's lines")

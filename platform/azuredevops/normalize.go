@@ -13,16 +13,19 @@ import (
 
 // packCommentID folds a thread and comment id into one stable event ID. Azure
 // numbers comments from 1 within each thread, so the comment id alone collides.
+// The comment id takes the high bits and is capped below 2^21 so the packed id
+// stays under 2^53, the browser's safe-integer limit, even for the large
+// organization-wide thread ids.
 func packCommentID(threadID, commentID int64) (int64, error) {
-	if threadID < 1 || commentID < 1 || threadID > math.MaxInt32 || commentID > math.MaxInt32 {
+	if threadID < 1 || commentID < 1 || threadID > math.MaxInt32 || commentID >= 1<<21 {
 		return 0, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "comment_id"}
 	}
-	return threadID<<32 | commentID, nil
+	return commentID<<32 | threadID, nil
 }
 
 func unpackCommentID(id int64) (threadID, commentID int64, err error) {
-	threadID, commentID = id>>32, id&0xFFFFFFFF
-	if id < 0 || threadID < 1 || commentID < 1 || threadID > math.MaxInt32 || commentID > math.MaxInt32 {
+	threadID, commentID = id&0xFFFFFFFF, id>>32
+	if threadID < 1 || commentID < 1 || threadID > math.MaxInt32 || commentID >= 1<<21 {
 		return 0, 0, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "comment_id"}
 	}
 	return threadID, commentID, nil
@@ -76,7 +79,7 @@ type pullRequest struct {
 func (p pullRequest) normalize(ref platform.RepoRef) platform.MergeRequest {
 	mr := platform.MergeRequest{
 		Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID,
-		URL: p.Repository.WebURL + "/pullrequest/" + strconv.Itoa(p.ID), Title: p.Title, Body: p.Description,
+		URL: cmp.Or(p.Repository.WebURL, ref.WebURL, webURL(ref)) + "/pullrequest/" + strconv.Itoa(p.ID), Title: p.Title, Body: p.Description,
 		Author: p.CreatedBy.UniqueName, AuthorDisplayName: p.CreatedBy.DisplayName, IsDraft: p.IsDraft,
 		HeadBranch: strings.TrimPrefix(p.SourceRef, "refs/heads/"), BaseBranch: strings.TrimPrefix(p.TargetRef, "refs/heads/"),
 		HeadSHA: p.SourceHead.CommitID, BaseSHA: p.TargetHead.CommitID, HeadRepoCloneURL: cleanCloneURL(cmp.Or(p.ForkSource.Repository.RemoteURL, p.Repository.RemoteURL)),
@@ -178,7 +181,7 @@ func (c *Client) normalizeEvent(ref platform.RepoRef, webURL string, number int,
 	}
 	ext := strconv.FormatInt(id, 10)
 	return platform.MergeRequestEvent{
-		Repo: ref, PlatformID: id, PlatformExternalID: ext, MergeRequestNumber: number, EventType: "comment",
+		Repo: ref, PlatformID: id, PlatformExternalID: ext, MergeRequestNumber: number, EventType: "issue_comment",
 		Author: cm.Author.UniqueName, Body: cm.Content, CreatedAt: cm.Published.UTC(), DedupeKey: "comment:" + ext,
 		ThreadID: strconv.FormatInt(t.ID, 10),
 		// unverified: the discussionId deep link is not in the REST reference

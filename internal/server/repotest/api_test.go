@@ -42,6 +42,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/azuredevops"
 	"go.kenn.io/forge/platform/gitealike"
 )
 
@@ -3210,4 +3211,103 @@ func TestResolveItem_SyncsUnsyncedPullRequestOnAzureDevOps(t *testing.T) {
 	require.Equal(http.StatusOK, resp.StatusCode)
 	require.NotNil(resp.JSON200)
 	require.Equal("pr", resp.JSON200.ItemType)
+}
+
+type azureTestToken struct{}
+
+func (azureTestToken) Token(context.Context) (string, error) { return "pat", nil }
+func (azureTestToken) Invalidate(string)                     {}
+
+// The edit and delete routes only target issue_comment events, so an Azure
+// pull request comment must be stored as one to be editable and deletable.
+func TestAzureDevOpsPullCommentCreateEditDelete(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	ctx := t.Context()
+	repoKey := platform.RepositoryUUIDKey(uuid.MustParse("44444444-4444-4444-8444-444444444444"))
+	ref := platform.RepoRef{
+		Platform: platform.KindAzureDevOps, Host: platform.DefaultAzureDevOpsHost,
+		Owner: "example-org/Example Project", Name: "widgets",
+		RepoPath: "example-org/Example Project/widgets", Key: repoKey,
+	}
+	const threadsPath = "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads"
+	comment := func(content string) string {
+		return `{"id":1,"commentType":"text","content":"` + content + `","author":{"uniqueName":"ada@example.com"},"publishedDate":"2026-05-01T12:00:00Z"}`
+	}
+	var mu sync.Mutex
+	var calls []string
+	provider, err := azuredevops.NewClient(platform.DefaultAzureDevOpsHost, azureTestToken{}, platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		body := "" // Azure answers a comment DELETE with 200 and no body.
+		switch r.Method {
+		case http.MethodPost:
+			body = `{"id":42,"comments":[` + comment("Looks good") + `]}`
+		case http.MethodPatch:
+			body = comment("Still good")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	}), nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	database := dbtest.Open(t)
+	repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform: string(platform.KindAzureDevOps), PlatformHost: platform.DefaultAzureDevOpsHost,
+		Owner: ref.Owner, Name: ref.Name, Key: repoKey,
+	})
+	require.NoError(err)
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 7, Number: 7, Title: "Widgets PR", Author: "ada@example.com", State: "open",
+		HeadBranch: "feature", BaseBranch: "main", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindAzureDevOps, PlatformHost: platform.DefaultAzureDevOpsHost,
+		Owner: ref.Owner, Name: ref.Name, RepoPath: ref.RepoPath, Key: repoKey,
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	client := servertest.SetupTestClient(t, srv)
+	mr := serverfake.RequireMR(t, database, repoID, 7)
+
+	created, err := client.HTTP.PostPrCommentOnHostWithResponse(ctx, &generated.PostPrCommentOnHostRequestOptions{
+		PathParams: &generated.PostPrCommentOnHostPath{PlatformHost: ref.Host, Provider: "azuredevops", Owner: ref.Owner, Name: ref.Name, Number: 7},
+		Body:       &generated.PostPrCommentOnHostBody{Body: "Looks good"},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusCreated, created.StatusCode, string(created.Body))
+	events, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(events, 1)
+	require.Equal("issue_comment", events[0].EventType)
+	require.NotNil(events[0].PlatformID)
+	commentID := *events[0].PlatformID
+
+	edited, err := client.HTTP.EditPrCommentOnHostWithResponse(ctx, &generated.EditPrCommentOnHostRequestOptions{
+		PathParams: &generated.EditPrCommentOnHostPath{PlatformHost: ref.Host, Provider: "azuredevops", Owner: ref.Owner, Name: ref.Name, Number: 7, CommentID: commentID},
+		Body:       &generated.EditPrCommentOnHostBody{Body: "Still good"},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusOK, edited.StatusCode, string(edited.Body))
+	events, err = database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(events, 1)
+	require.Equal("Still good", events[0].Body)
+
+	deleted, err := client.HTTP.DeletePrCommentOnHostWithResponse(ctx, &generated.DeletePrCommentOnHostRequestOptions{
+		PathParams: &generated.DeletePrCommentOnHostPath{PlatformHost: ref.Host, Provider: "azuredevops", Owner: ref.Owner, Name: ref.Name, Number: 7, CommentID: commentID},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusNoContent, deleted.StatusCode, string(deleted.Body))
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal([]string{
+		"POST " + threadsPath,
+		"PATCH " + threadsPath + "/42/comments/1",
+		"DELETE " + threadsPath + "/42/comments/1",
+	}, calls)
 }

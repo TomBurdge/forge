@@ -33,7 +33,8 @@ func RepositoryIDKey(id int64) RepositoryKey {
 	return RepositoryKey{id: id}
 }
 
-// RepositoryUUIDKey returns the key for a Bitbucket Cloud repository UUID.
+// RepositoryUUIDKey returns the key for a Bitbucket Cloud or Azure DevOps
+// repository UUID.
 func RepositoryUUIDKey(id uuid.UUID) RepositoryKey {
 	return RepositoryKey{uuid: id}
 }
@@ -53,9 +54,9 @@ func RepositoryKeyFromWire(id int64, repositoryUUID uuid.UUID) (RepositoryKey, e
 	}
 }
 
-// ParseRepositoryUUID parses a Bitbucket Cloud repository UUID given as text,
-// with or without the braces Bitbucket writes around it. Empty text is the
-// nil UUID.
+// ParseRepositoryUUID parses a Bitbucket Cloud or Azure DevOps repository UUID
+// given as text, with or without the braces Bitbucket writes around it. Empty
+// text is the nil UUID.
 func ParseRepositoryUUID(text string) (uuid.UUID, error) {
 	text = strings.Trim(strings.TrimSpace(text), "{}")
 	if text == "" {

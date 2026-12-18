@@ -60,7 +60,7 @@ func (c *Client) CreateMergeRequestComment(ctx context.Context, ref platform.Rep
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
-	return c.normalizeEvent(ref, c.webURL(ref), number, t, t.Comments[0])
+	return c.normalizeEvent(ref, webURL(ref), number, t, t.Comments[0])
 }
 
 func (c *Client) commentURL(ref platform.RepoRef, number int, id int64) (string, thread, error) {
@@ -86,7 +86,7 @@ func (c *Client) EditMergeRequestComment(ctx context.Context, ref platform.RepoR
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
-	return c.normalizeEvent(ref, c.webURL(ref), number, t, cm)
+	return c.normalizeEvent(ref, webURL(ref), number, t, cm)
 }
 
 func (c *Client) DeleteMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, id int64) error {
@@ -120,7 +120,7 @@ func (c *Client) ReplyToThread(ctx context.Context, ref platform.RepoRef, number
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
-	return c.normalizeEvent(ref, c.webURL(ref), number, thread{ID: id}, cm)
+	return c.normalizeEvent(ref, webURL(ref), number, thread{ID: id}, cm)
 }
 
 func (c *Client) setThreadStatus(ctx context.Context, ref platform.RepoRef, number int, threadID, status string) error {
@@ -155,7 +155,7 @@ func (c *Client) ListMergeRequestReviewThreads(ctx context.Context, ref platform
 	if err != nil {
 		return nil, err
 	}
-	web := c.webURL(ref)
+	web := webURL(ref)
 	out := []platform.MergeRequestReviewThread{}
 	// One row per comment, replies included, all on the thread's lines (as Bitbucket does).
 	for _, t := range rows.Value {

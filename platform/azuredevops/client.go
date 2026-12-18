@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -138,11 +139,13 @@ func send[T any](ctx context.Context, c *Client, method, rawURL string, body any
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return result, c.statusError(resp)
 	}
-	if resp.StatusCode == http.StatusNoContent {
-		return result, nil
+	// An empty 2xx (a DELETE's 200 or 204) is the zero value; sign-in pages
+	// arrive as 3xx, so a non-empty non-JSON 2xx body is still an error.
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || len(raw) == 0 {
+		return result, err
 	}
-	err = json.UnmarshalRead(resp.Body, &result)
-	return result, err
+	return result, json.Unmarshal(raw, &result)
 }
 
 func (c *Client) statusError(resp *http.Response) error {
