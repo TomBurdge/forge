@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"go.kenn.io/forge/platform"
@@ -27,10 +26,6 @@ type Client struct {
 	baseURL string
 	http    *http.Client
 	rate    platform.RateObserver
-	source  platform.CredentialSource
-
-	viewerMu sync.Mutex
-	viewers  map[string]viewerEntry // one entry per org
 }
 
 func NewClient(host string, source platform.CredentialSource, transport http.RoundTripper, rate platform.RateObserver) (*Client, error) {
@@ -38,7 +33,7 @@ func NewClient(host string, source platform.CredentialSource, transport http.Rou
 		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "platform_host"}
 	}
 	base := "https://" + host
-	return &Client{host: host, baseURL: base, rate: rate, source: source, http: &http.Client{
+	return &Client{host: host, baseURL: base, rate: rate, http: &http.Client{
 		Timeout: 30 * time.Second,
 		// A redirect means Azure sent us to a sign-in page; surface it as a 3xx.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

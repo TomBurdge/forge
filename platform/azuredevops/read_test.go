@@ -154,10 +154,7 @@ func TestAuthenticatedUserFromConnectionData(t *testing.T) {
 	user, err := c.AuthenticatedUser(t.Context(), ref)
 	require.NoError(t, err)
 	assert.Equal(t, "ada@example.com", user)
-	user, err = c.AuthenticatedUser(t.Context(), ref)
-	require.NoError(t, err)
-	assert.Equal(t, "ada@example.com", user)
-	assert.Equal(t, 1, n, "cached per org and token")
+	assert.Equal(t, 1, n)
 }
 
 func TestListCIChecksCommitStatuses(t *testing.T) {
@@ -290,20 +287,6 @@ func TestListStopsOnCancelledContext(t *testing.T) {
 	})
 	_, err := c.ListOpenMergeRequests(ctx, ref)
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-func TestConnectionDataCacheFollowsToken(t *testing.T) {
-	n := 0
-	cred := &credential{tokens: []string{"first"}}
-	c := newClient(t, cred, func(*http.Request) fake { n++; return fake{status: 200, body: connectionJSON} })
-	_, err := c.AuthenticatedUser(t.Context(), ref)
-	require.NoError(t, err)
-	cred.mu.Lock()
-	cred.tokens = []string{"second"}
-	cred.mu.Unlock()
-	_, err = c.AuthenticatedUser(t.Context(), ref)
-	require.NoError(t, err)
-	assert.Equal(t, 2, n, "a new token refetches")
 }
 
 func TestServerErrorCarriesProviderAndMessage(t *testing.T) {

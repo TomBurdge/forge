@@ -1,6 +1,7 @@
 package azuredevops
 
 import (
+	"cmp"
 	"math"
 	"net/url"
 	"strconv"
@@ -56,6 +57,12 @@ type pullRequest struct {
 		UniqueName string `json:"uniqueName"`
 		Vote       int    `json:"vote"`
 	} `json:"reviewers"`
+	// Set only when the source branch lives in a fork.
+	ForkSource struct {
+		Repository struct {
+			RemoteURL string `json:"remoteUrl"`
+		} `json:"repository"`
+	} `json:"forkSource"`
 	Repository struct {
 		RemoteURL string `json:"remoteUrl"`
 		WebURL    string `json:"webUrl"`
@@ -71,7 +78,7 @@ func (p pullRequest) normalize(ref platform.RepoRef) platform.MergeRequest {
 		URL: p.Repository.WebURL + "/pullrequest/" + strconv.Itoa(p.ID), Title: p.Title, Body: p.Description,
 		Author: p.CreatedBy.UniqueName, AuthorDisplayName: p.CreatedBy.DisplayName, IsDraft: p.IsDraft,
 		HeadBranch: strings.TrimPrefix(p.SourceRef, "refs/heads/"), BaseBranch: strings.TrimPrefix(p.TargetRef, "refs/heads/"),
-		HeadSHA: p.SourceHead.CommitID, BaseSHA: p.TargetHead.CommitID, HeadRepoCloneURL: cleanCloneURL(p.Repository.RemoteURL),
+		HeadSHA: p.SourceHead.CommitID, BaseSHA: p.TargetHead.CommitID, HeadRepoCloneURL: cleanCloneURL(cmp.Or(p.ForkSource.Repository.RemoteURL, p.Repository.RemoteURL)),
 		CreatedAt: p.Created.UTC(), UpdatedAt: p.Created.UTC(), LastActivityAt: p.Created.UTC(),
 		RequestedReviewers: []string{}, State: "open", MergeableState: "unknown",
 	}

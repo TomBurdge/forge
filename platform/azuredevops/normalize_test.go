@@ -2,6 +2,7 @@ package azuredevops
 
 import (
 	"context"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -88,4 +89,14 @@ func TestViewerIDReturnsAuthenticatedUserID(t *testing.T) {
 	id, err := c.viewerID(t.Context(), "example-org")
 	require.NoError(t, err)
 	assert.Equal(t, "11111111-1111-4111-8111-111111111111", id)
+}
+
+func TestForkPullRequestUsesForkRemoteURL(t *testing.T) {
+	const target = `"repository":{"remoteUrl":"https://example-org@dev.azure.com/example-org/Example%20Project/_git/widgets","webUrl":"https://dev.azure.com/example-org/Example%20Project/_git/widgets"}`
+	var p pullRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"pullRequestId":7,`+target+`,"forkSource":{"repository":{"remoteUrl":"https://fork-user@dev.azure.com/example-org/Example%20Project/_git/widgets-fork"}}}`), &p))
+	assert.Equal(t, "https://dev.azure.com/example-org/Example%20Project/_git/widgets-fork", p.normalize(platform.RepoRef{}).HeadRepoCloneURL)
+	var same pullRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"pullRequestId":7,`+target+`}`), &same))
+	assert.Equal(t, "https://dev.azure.com/example-org/Example%20Project/_git/widgets", same.normalize(platform.RepoRef{}).HeadRepoCloneURL)
 }

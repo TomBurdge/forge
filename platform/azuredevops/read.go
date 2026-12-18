@@ -2,7 +2,6 @@ package azuredevops
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -276,33 +275,11 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	return checks, nil
 }
 
-type viewerKey = [sha256.Size]byte
-
 type viewer struct{ id, account string }
 
-type viewerEntry struct {
-	token viewerKey
-	viewer
-}
-
-// connectionData reads the signed-in identity once per org and token, so a
-// credential change never serves the previous user's identity. The mutex is
-// not held across the HTTP call.
+// connectionData reads the signed-in identity. It is not cached: the token
+// source owns credential lifetime and a cache would outlive a credential change.
 func (c *Client) connectionData(ctx context.Context, org string) (viewer, error) {
-	if c.source == nil {
-		return viewer{}, &platform.Error{Code: platform.ErrCodeMissingToken, Provider: c.Platform(), PlatformHost: c.host}
-	}
-	token, err := c.source.Token(ctx)
-	if err != nil {
-		return viewer{}, err
-	}
-	key := sha256.Sum256([]byte(token))
-	c.viewerMu.Lock()
-	e, ok := c.viewers[org]
-	c.viewerMu.Unlock()
-	if ok && e.token == key {
-		return e.viewer, nil
-	}
 	data, err := send[struct {
 		AuthenticatedUser struct {
 			ID         string `json:"id"`
@@ -320,12 +297,6 @@ func (c *Client) connectionData(ctx context.Context, org string) (viewer, error)
 	if v.id == "" || v.account == "" {
 		return viewer{}, platform.ProviderContract(c.Platform(), c.host, "connectionData", errors.New("missing authenticated user"))
 	}
-	c.viewerMu.Lock()
-	if c.viewers == nil {
-		c.viewers = map[string]viewerEntry{}
-	}
-	c.viewers[org] = viewerEntry{token: key, viewer: v}
-	c.viewerMu.Unlock()
 	return v, nil
 }
 

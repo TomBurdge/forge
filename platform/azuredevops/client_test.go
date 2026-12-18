@@ -45,6 +45,15 @@ type fake struct {
 
 func newClient(t *testing.T, cred *credential, handler func(*http.Request) fake) *azuredevops.Client {
 	t.Helper()
+	return newClientWithRate(t, nil, handler, cred)
+}
+
+func newClientWithRate(t *testing.T, rate platform.RateObserver, handler func(*http.Request) fake, creds ...*credential) *azuredevops.Client {
+	t.Helper()
+	cred := &credential{tokens: []string{"p"}}
+	if len(creds) > 0 {
+		cred = creds[0]
+	}
 	c, err := azuredevops.NewClient("dev.azure.com", cred, platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		f := handler(r)
 		h := f.header
@@ -52,7 +61,7 @@ func newClient(t *testing.T, cred *credential, handler func(*http.Request) fake)
 			h = make(http.Header)
 		}
 		return &http.Response{StatusCode: f.status, Status: http.StatusText(f.status), Header: h, Body: io.NopCloser(strings.NewReader(f.body)), Request: r}, nil
-	}), nil)
+	}), rate)
 	require.NoError(t, err)
 	return c
 }
