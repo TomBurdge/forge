@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/azuredevops"
 	bitbucketclient "go.kenn.io/forge/platform/bitbucket"
 	"go.kenn.io/forge/platform/bitbucketdc"
 	forgejoclient "go.kenn.io/forge/platform/forgejo"
@@ -437,6 +438,10 @@ func defaultProviderFactories() map[string]providerFactory {
 				return providerFactoryOutput{provider: client}, err
 			}
 			client, err := bitbucketclient.NewClient(input.host, input.tokenSource, github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateObserver())
+			return providerFactoryOutput{provider: client}, err
+		},
+		string(platform.KindAzureDevOps): func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
+			client, err := azuredevops.NewClient(input.host, input.tokenSource, github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateObserver())
 			return providerFactoryOutput{provider: client}, err
 		},
 		string(platform.KindGitLab): func(ctx context.Context, input providerFactoryInput) (providerFactoryOutput, error) {

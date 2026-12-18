@@ -448,6 +448,24 @@ func TestBitbucketFactorySelectsCloudAndDataCenterAPI(t *testing.T) {
 	}
 }
 
+func TestAzureDevOpsFactoryBuildsClient(t *testing.T) {
+	assert := assert.New(t)
+	original := http.DefaultTransport
+	http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Equal("dev.azure.com", r.URL.Host)
+		body := `{"id":"05fb47b8-fcd5-419c-9a5a-12c645fbe387","name":"widgets","project":{"name":"Example Project"}}`
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+	built, err := defaultProviderFactories()["azuredevops"](t.Context(), providerFactoryInput{host: "dev.azure.com", tokenSource: mainTestTokenSource(t, "azuredevops", "dev.azure.com", "AZDO_FACTORY_TOKEN", "token")})
+	require.NoError(t, err)
+	reader, ok := built.provider.(platform.RepositoryReader)
+	require.True(t, ok)
+	repo, err := reader.GetRepository(t.Context(), platform.RepoRef{Platform: platform.KindAzureDevOps, Host: "dev.azure.com", Owner: "example-org/Example Project", Name: "widgets"})
+	require.NoError(t, err)
+	assert.Equal("dev.azure.com", repo.Ref.Host)
+}
+
 func TestProviderStartupRejectedTokenFileErrorOmitsPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mode bits do not restrict access on Windows")
