@@ -270,7 +270,8 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 	webURL := c.webURL(ref)
 	events := []platform.MergeRequestEvent{}
 	for _, t := range threads.Value {
-		if t.IsDeleted {
+		// Inline threads are review comments (ListMergeRequestReviewThreads).
+		if _, inline := t.inlineRange(); t.IsDeleted || inline {
 			continue
 		}
 		for _, cm := range t.Comments {

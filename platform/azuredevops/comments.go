@@ -157,41 +157,43 @@ func (c *Client) ListMergeRequestReviewThreads(ctx context.Context, ref platform
 	}
 	web := c.webURL(ref)
 	out := []platform.MergeRequestReviewThread{}
+	// One row per comment, replies included, all on the thread's lines (as Bitbucket does).
 	for _, t := range rows.Value {
-		if t.IsDeleted || t.ThreadContext == nil {
-			continue
-		}
-		first, ok := firstTextComment(t)
-		if !ok {
-			continue
-		}
-		r, ok := t.ThreadContext.lineRange()
+		r, ok := t.inlineRange()
 		if !ok {
 			continue
 		}
 		id := strconv.FormatInt(t.ID, 10)
-		out = append(out, platform.MergeRequestReviewThread{
-			Repo: ref, MergeRequestNumber: number, ProviderThreadID: id, ProviderCommentID: strconv.FormatInt(first.ID, 10),
-			Body: first.Content, AuthorLogin: first.Author.UniqueName, Range: r, CreatedAt: first.Published.UTC(), UpdatedAt: t.LastUpdated.UTC(),
-			// unverified: the discussionId deep link is not in the REST reference
-			DirectURL: web + "/pullrequest/" + strconv.Itoa(number) + "?discussionId=" + url.QueryEscape(id),
-			Resolved:  resolvedStatuses[t.Status],
-		})
+		for _, cm := range t.Comments {
+			if cm.IsDeleted || cm.CommentType != "text" {
+				continue
+			}
+			packed, err := packCommentID(t.ID, cm.ID)
+			if err != nil {
+				return nil, platform.ProviderContract(c.Platform(), c.host, "comment id", err)
+			}
+			out = append(out, platform.MergeRequestReviewThread{
+				Repo: ref, MergeRequestNumber: number, ProviderThreadID: id, ProviderCommentID: strconv.FormatInt(packed, 10),
+				Body: cm.Content, AuthorLogin: cm.Author.UniqueName, Range: r, CreatedAt: cm.Published.UTC(), UpdatedAt: t.LastUpdated.UTC(),
+				// unverified: the discussionId deep link is not in the REST reference
+				DirectURL: web + "/pullrequest/" + strconv.Itoa(number) + "?discussionId=" + url.QueryEscape(id),
+				Resolved:  resolvedStatuses[t.Status],
+			})
+		}
 	}
 	return out, nil
 }
 
-var resolvedStatuses = map[string]bool{"fixed": true, "wontFix": true, "closed": true, "byDesign": true}
-
-// firstTextComment skips deleted and system comments so a thread's body is what a person wrote.
-func firstTextComment(t thread) (comment, bool) {
-	for _, cm := range t.Comments {
-		if !cm.IsDeleted && cm.CommentType == "text" {
-			return cm, true
-		}
+// inlineRange is the lines a live thread is anchored to; PR-level and
+// file-level threads have none and stay timeline comments.
+func (t thread) inlineRange() (platform.DiffReviewLineRange, bool) {
+	if t.IsDeleted || t.ThreadContext == nil {
+		return platform.DiffReviewLineRange{}, false
 	}
-	return comment{}, false
+	return t.ThreadContext.lineRange()
 }
+
+var resolvedStatuses = map[string]bool{"fixed": true, "wontFix": true, "closed": true, "byDesign": true}
 
 // lineRange prefers the right (new) side; a left-only anchor is a LEFT thread.
 func (tc threadContext) lineRange() (platform.DiffReviewLineRange, bool) {
