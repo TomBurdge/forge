@@ -317,7 +317,9 @@ name = "widgets"
 
 Forge signs in with a personal access token (PAT) when one is set, using
 `token_env`, `token_file`, or `KENN_FORGE_AZURE_DEVOPS_TOKEN`. Otherwise it uses
-your `az login` session and renews the token before it expires. Set
+your `az login` session and renews the token before it expires. This needs an
+Azure CLI recent enough that `az account get-access-token` prints `expires_on`;
+Forge treats an older CLI as not signed in. Set
 `token_env = "AZURE_DEVOPS_EXT_PAT"` to reuse the variable the `az devops`
 extension reads; a PAT saved by `az devops login` is not read. Create the PAT
 with Code (Read) to monitor, or Code (Read & write) to comment, vote, and
@@ -338,10 +340,12 @@ or request changes, and merge. Open workspaces from a pull request as usual.
 - **Approve** votes Approved and **request changes** votes Waiting for author;
   vote text posts as a comment first. If the head moves during an approval,
   Forge withdraws it.
-- **Merge** offers merge commit, squash, and rebase, following the repository's
-  "Limit merge types" policy. If the policy allows none of those, Forge offers
-  all three and Azure enforces the policy. A merge is bound to the reviewed
-  head; Azure rejects it if the branch moved.
+- **Merge** offers merge commit, squash, and rebase, following the "Limit merge
+  types" policy on the repository's default branch. If the policy allows none
+  of those, Forge offers all three. Azure still enforces the target branch's
+  own policy when the merge completes, so a pull request into another branch
+  can refuse a method Forge offers. A merge is bound to the reviewed head;
+  Azure rejects it if the branch moved.
 
 Forge does not support Boards work items as issues, notifications, labels,
 draft conversion, reviewer changes, editing pull requests, abandon or
