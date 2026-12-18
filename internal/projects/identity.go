@@ -94,6 +94,9 @@ func ParseRemoteURLWithKnownPlatforms(remote string, known []KnownPlatformHost) 
 	}
 
 	host = strings.ToLower(host)
+	if host == platformpkg.AzureDevOpsSSHHost {
+		host = platformpkg.DefaultAzureDevOpsHost
+	}
 	platform, ok := resolvePlatform(host, known)
 	if !ok {
 		// Data Center's SSH authority may use a different port from its API.
@@ -114,6 +117,9 @@ func ParseRemoteURLWithKnownPlatforms(remote string, known []KnownPlatformHost) 
 	}
 	if platform == string(platformpkg.KindBitbucket) && host != platformpkg.DefaultBitbucketHost {
 		path = platformpkg.RemoteRepoPath(platformpkg.KindBitbucket, host, remote)
+	}
+	if platform == string(platformpkg.KindAzureDevOps) {
+		path = platformpkg.RemoteRepoPath(platformpkg.KindAzureDevOps, host, remote)
 	}
 	path = strings.TrimSuffix(path, "/")
 	path = strings.TrimSuffix(path, ".git")

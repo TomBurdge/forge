@@ -327,3 +327,15 @@ func TestResolveIdentityFromPath_ResolvesRelativePaths(t *testing.T) {
 	require.NotNil(identity)
 	assert.Equal("github.com", identity.Host)
 }
+
+func TestParseRemoteURLAzureDevOpsSSH(t *testing.T) {
+	got := ParseRemoteURLWithKnownPlatforms(
+		"git@ssh.dev.azure.com:v3/example-org/Example%20Project/widgets",
+		[]KnownPlatformHost{{Platform: "azuredevops", Host: "dev.azure.com"}},
+	)
+	require.NotNil(t, got)
+	assert.Equal(t, "azuredevops", got.Platform)
+	assert.Equal(t, "dev.azure.com", got.Host)
+	assert.Equal(t, "example-org/Example Project", got.Owner)
+	assert.Equal(t, "widgets", got.Name)
+}

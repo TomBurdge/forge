@@ -609,6 +609,9 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
 		path = strings.TrimPrefix(path, "scm/")
 	}
+	if refPlatform == string(platformpkg.KindAzureDevOps) {
+		path = strings.Replace(path, "/_git/", "/", 1)
+	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
 		owner, name, err := splitGitLabPath(raw, path)
 		if err != nil {
@@ -685,6 +688,9 @@ func platformForRepoRefHost(host, configuredPlatform string) (string, bool) {
 	}
 	if matchHost == platformpkg.DefaultGiteaHost {
 		return string(platformpkg.KindGitea), true
+	}
+	if matchHost == platformpkg.DefaultAzureDevOpsHost {
+		return string(platformpkg.KindAzureDevOps), true
 	}
 	return "", false
 }

@@ -23,6 +23,7 @@ const (
 	DefaultGiteaHost       = "gitea.com"
 	DefaultBitbucketHost   = "bitbucket.org"
 	DefaultAzureDevOpsHost = "dev.azure.com"
+	AzureDevOpsSSHHost     = "ssh.dev.azure.com"
 )
 
 type RepoRef struct {

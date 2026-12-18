@@ -39,3 +39,22 @@ func TestDefaultCloneURLUsesEachProvidersHTTPRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureDevOpsRemotes(t *testing.T) {
+	ref := RepoRef{Platform: KindAzureDevOps, Host: DefaultAzureDevOpsHost, Owner: "example-org/Example Project", Name: "widgets"}
+	for _, remote := range []string{
+		"https://example-org@dev.azure.com/example-org/Example%20Project/_git/widgets",
+		"https://dev.azure.com/example-org/Example%20Project/_git/widgets",
+		"git@ssh.dev.azure.com:v3/example-org/Example%20Project/widgets",
+		"ssh://git@ssh.dev.azure.com/v3/example-org/Example%20Project/widgets",
+	} {
+		t.Run(remote, func(t *testing.T) {
+			require.Equal(t, "example-org/Example Project/widgets", RemoteRepoPath(KindAzureDevOps, DefaultAzureDevOpsHost, remote))
+			require.NoError(t, ValidateRemoteHost(KindAzureDevOps, DefaultAzureDevOpsHost, remote))
+			require.NoError(t, ValidateRemoteIdentity(ref, remote))
+		})
+	}
+	require.Error(t, ValidateRemoteIdentity(ref, "https://dev.azure.com/example-org/Other/_git/widgets"))
+	require.Equal(t, "https://dev.azure.com/example-org/Example%20Project/_git/widgets",
+		DefaultCloneURL(KindAzureDevOps, DefaultAzureDevOpsHost, "example-org/Example Project/widgets"))
+}

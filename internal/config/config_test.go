@@ -5355,3 +5355,9 @@ func TestTerminalRexConfigRoundTrip(t *testing.T) {
 		require.ErrorContains(t, err, "terminal.rex_endpoint")
 	}
 }
+
+func TestParseRepoRefAzureDevOpsURL(t *testing.T) {
+	got, err := parseRepoRef("https://dev.azure.com/example-org/Example%20Project/_git/widgets", "")
+	require.NoError(t, err)
+	assert.Equal(t, parsedRepoRef{platform: "azuredevops", host: "dev.azure.com", owner: "example-org/Example Project", name: "widgets"}, got)
+}

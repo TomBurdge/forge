@@ -12,6 +12,11 @@ import (
 // /scm/ prefix; every other provider serves them at the route itself.
 func DefaultCloneURL(kind Kind, host, repoPath string) string {
 	repoPath = strings.Trim(repoPath, "/")
+	if kind == KindAzureDevOps {
+		if parts := strings.Split(repoPath, "/"); len(parts) == 3 {
+			return "https://" + host + "/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/_git/" + url.PathEscape(parts[2])
+		}
+	}
 	if kind == KindBitbucket && !strings.EqualFold(strings.TrimSpace(host), DefaultBitbucketHost) {
 		return "https://" + host + "/scm/" + repoPath + ".git"
 	}
@@ -35,7 +40,40 @@ func ValidateRemoteIdentity(ref RepoRef, remoteURL string) error {
 	return gitremote.ValidateRemoteIdentity(gitremote.Identity{Host: ref.Host, Owner: ref.Owner, Name: ref.Name}, repositoryRemote(ref.Platform, ref.Host, remoteURL))
 }
 
+// azureRemote rewrites Azure DevOps HTTPS (_git) and SSH (v3/) remotes to
+// https://host/{org}/{project}/{repo}, keeping %20 escapes for kit's url.Parse.
+func azureRemote(host, remoteURL string) string {
+	u, err := url.Parse(remoteURL)
+	if err != nil || u.Host == "" {
+		prefix, path, ok := strings.Cut(remoteURL, ":")
+		if strings.Contains(remoteURL, "://") || !strings.Contains(prefix, "@") || !ok {
+			return remoteURL
+		}
+		if u, err = url.Parse("ssh://" + prefix + "/" + path); err != nil || u.Host == "" {
+			return remoteURL
+		}
+	}
+	segments := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		if len(segments) == 4 && segments[2] == "_git" {
+			segments = append(segments[:2:2], segments[3])
+		}
+	case "ssh", "git+ssh", "ssh+git":
+		if !strings.EqualFold(u.Hostname(), AzureDevOpsSSHHost) || segments[0] != "v3" {
+			return remoteURL
+		}
+		segments = segments[1:]
+	default:
+		return remoteURL
+	}
+	return "https://" + host + "/" + strings.Join(segments, "/")
+}
+
 func repositoryRemote(kind Kind, host, remoteURL string) string {
+	if kind == KindAzureDevOps {
+		return azureRemote(host, remoteURL)
+	}
 	if kind != KindBitbucket || strings.EqualFold(host, DefaultBitbucketHost) {
 		return remoteURL
 	}
