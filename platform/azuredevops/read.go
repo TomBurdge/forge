@@ -288,17 +288,19 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 	return events, nil
 }
 
-// ListCIChecks is the single CI source: commit statuses plus the statuses and
-// Build policy evaluations of the active PRs whose source head is sha.
-// Microsoft's 7.1 pullrequestquery documents only lastMergeCommit and commit
-// query types, neither of which matches a PR's source head, so the active list
-// is matched instead.
+// ListCIChecks returns the commit's own statuses. Azure reports build
+// validation and pull request statuses on the pull request, so callers that
+// know it use ListMergeRequestCIChecks.
 func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha string) ([]platform.CICheck, error) {
 	u, err := c.repoURL(ref)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, u+"/commits/"+url.PathEscape(sha)+"/statuses?latestOnly=true", nil)
+	return c.commitChecks(ctx, ref, u, sha)
+}
+
+func (c *Client) commitChecks(ctx context.Context, ref platform.RepoRef, repoURL, sha string) ([]platform.CICheck, error) {
+	rows, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, repoURL+"/commits/"+url.PathEscape(sha)+"/statuses?latestOnly=true", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -306,44 +308,49 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	for _, s := range rows.Value {
 		checks = append(checks, s.check(ref))
 	}
-	active, err := pages[pullRequest](ctx, c, u+"/pullrequests?searchCriteria.status=active")
+	return checks, nil
+}
+
+// ListMergeRequestCIChecks is the commit's statuses plus the pull request's
+// latest status per context and its Build policy evaluations. The pull
+// request's checks describe its current source head, so they are added only
+// while that head is sha.
+func (c *Client) ListMergeRequestCIChecks(ctx context.Context, ref platform.RepoRef, number int, sha string) ([]platform.CICheck, error) {
+	u, err := c.repoURL(ref)
 	if err != nil {
 		return nil, err
+	}
+	checks, err := c.commitChecks(ctx, ref, u, sha)
+	if err != nil {
+		return nil, err
+	}
+	prURL := u + "/pullRequests/" + strconv.Itoa(number)
+	p, err := request[pullRequest](ctx, c, http.MethodGet, prURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if p.SourceHead.CommitID != sha {
+		return checks, nil
+	}
+	statuses, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, prURL+"/statuses", nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range latestStatuses(statuses.Value) {
+		checks = append(checks, s.check(ref))
 	}
 	project, err := c.projectURL(ref)
 	if err != nil {
 		return nil, err
 	}
-	var matches []pullRequest
-	for _, p := range active {
-		if p.SourceHead.CommitID == sha {
-			matches = append(matches, p)
-		}
+	artifact := "vstfs:///CodeReview/CodeReviewId/" + p.Repository.Project.ID + "/" + strconv.Itoa(p.ID)
+	evals, err := request[listPage[evaluation]](ctx, c, http.MethodGet, project+"/policy/evaluations?api-version=7.1-preview.1&artifactId="+url.QueryEscape(artifact), nil)
+	if err != nil {
+		return nil, err
 	}
-	// Statuses and Build policies belong to one PR (policies to its target
-	// branch); with several PRs on one head we cannot tell which the caller
-	// means, so only commit statuses are returned.
-	if len(matches) != 1 {
-		return checks, nil
-	}
-	for _, p := range matches {
-		prURL := u + "/pullRequests/" + strconv.Itoa(p.ID)
-		statuses, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, prURL+"/statuses", nil)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range latestStatuses(statuses.Value) {
-			checks = append(checks, s.check(ref))
-		}
-		artifact := "vstfs:///CodeReview/CodeReviewId/" + p.Repository.Project.ID + "/" + strconv.Itoa(p.ID)
-		evals, err := request[listPage[evaluation]](ctx, c, http.MethodGet, project+"/policy/evaluations?api-version=7.1-preview.1&artifactId="+url.QueryEscape(artifact), nil)
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range evals.Value {
-			if e.Configuration.Type.ID == buildPolicyTypeID {
-				checks = append(checks, e.check(ref))
-			}
+	for _, e := range evals.Value {
+		if e.Configuration.Type.ID == buildPolicyTypeID {
+			checks = append(checks, e.check(ref))
 		}
 	}
 	return checks, nil
@@ -396,4 +403,5 @@ var (
 	_ platform.MergeRequestReader        = (*Client)(nil)
 	_ platform.AuthenticatedUserResolver = (*Client)(nil)
 	_ platform.CIReader                  = (*Client)(nil)
+	_ platform.MergeRequestCIReader      = (*Client)(nil)
 )

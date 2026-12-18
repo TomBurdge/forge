@@ -145,6 +145,14 @@ type CIReader interface {
 	ListCIChecks(ctx context.Context, ref RepoRef, sha string) ([]CICheck, error)
 }
 
+// MergeRequestCIReader is implemented by providers whose CI results are
+// scoped to a pull request rather than a commit. Callers that know the pull
+// request use it instead of CIReader.ListCIChecks; sha is the head they
+// expect, and checks for any other head are not returned.
+type MergeRequestCIReader interface {
+	ListMergeRequestCIChecks(ctx context.Context, ref RepoRef, number int, sha string) ([]CICheck, error)
+}
+
 type WorkflowCatalogReader interface {
 	ListManualWorkflows(context.Context, RepoRef) ([]WorkflowDefinition, error)
 	ListWorkflowEnvironments(context.Context, RepoRef) ([]WorkflowEnvironment, error)

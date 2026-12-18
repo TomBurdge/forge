@@ -158,12 +158,12 @@ func TestAuthenticatedUserFromConnectionData(t *testing.T) {
 }
 
 func TestListCIChecksCommitStatuses(t *testing.T) {
+	// Only the commit's statuses: any other request is unrouted and fails.
 	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{
 		"/commits/aaa/statuses": {status: 200, body: `{"value":[
 	 {"id":1,"state":"succeeded","description":"ok","context":{"name":"lint","genre":"ci"},"targetUrl":"https://ci.example.com/1","creationDate":"2026-01-02T03:04:05Z"},
 	 {"id":2,"state":"failed","context":{"name":"test"}},
 	 {"id":3,"state":"pending","context":{"name":"deploy"}}]}`},
-		"/pullrequests": {status: 200, body: `{"value":[]}`},
 	}))
 	checks, err := c.ListCIChecks(t.Context(), ref, "aaa")
 	require.NoError(t, err)
@@ -176,59 +176,75 @@ func TestListCIChecksCommitStatuses(t *testing.T) {
 	assert.Equal(t, ref, checks[0].Repo)
 }
 
-func TestListCIChecksIncludesPullRequestScopedChecks(t *testing.T) {
-	other := strings.Replace(prJSON("9", ""), `"commitId":"aaa"`, `"commitId":"zzz"`, 1)
-	var policyURL string
-	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+// sharedHeadCI serves PRs 7 and 8, both with source head aaa, whose Build
+// validations disagree: PR 7's is rejected and PR 8's is approved.
+func sharedHeadCI(t *testing.T, policyURLs *[]string) func(*http.Request) fake {
+	t.Helper()
+	return func(r *http.Request) fake {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/commits/aaa/statuses"):
-			return fake{status: 200, body: `{"value":[]}`}
-		case strings.HasSuffix(r.URL.Path, "/pullrequests"):
-			return fake{status: 200, body: `{"value":[` + prJSON("7", "") + `,` + other + `]}`}
+		case strings.HasSuffix(r.URL.Path, "/statuses") && strings.Contains(r.URL.Path, "/commits/"):
+			return fake{status: 200, body: `{"value":[{"id":1,"state":"succeeded","context":{"name":"lint"}}]}`}
+		case strings.HasSuffix(r.URL.Path, "/pullRequests/7"):
+			return fake{status: 200, body: prJSON("7", "")}
+		case strings.HasSuffix(r.URL.Path, "/pullRequests/8"):
+			return fake{status: 200, body: prJSON("8", "")}
 		case strings.HasSuffix(r.URL.Path, "/pullRequests/7/statuses"):
-			assert.NotContains(t, r.URL.Path, "/9/")
 			return fake{status: 200, body: `{"value":[
 			 {"id":10,"state":"pending","context":{"name":"scan","genre":"sec"}},
 			 {"id":11,"state":"succeeded","context":{"name":"scan","genre":"sec"}}]}`}
+		case strings.HasSuffix(r.URL.Path, "/pullRequests/8/statuses"):
+			return fake{status: 200, body: `{"value":[]}`}
 		case strings.HasSuffix(r.URL.Path, "/policy/evaluations"):
-			policyURL = r.URL.String()
+			*policyURLs = append(*policyURLs, r.URL.String())
+			if strings.HasSuffix(r.URL.Query().Get("artifactId"), "/8") {
+				return fake{status: 200, body: `{"value":[{"evaluationId":"e8","status":"approved","configuration":{"isBlocking":true,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241"},"settings":{"displayName":"CI build"}}}]}`}
+			}
 			return fake{status: 200, body: `{"value":[
 			 {"evaluationId":"e1","status":"rejected","configuration":{"isBlocking":true,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241","displayName":"Build"},"settings":{"displayName":"CI build"}}},
 			 {"evaluationId":"e2","status":"broken","configuration":{"isBlocking":false,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241","displayName":"Build"}}},
 			 {"evaluationId":"e3","status":"rejected","configuration":{"isBlocking":true,"type":{"id":"fa4e907d-c16b-4a4c-9dfa-4906e5d171dd","displayName":"Minimum number of reviewers"}}}]}`}
 		}
+		assert.Fail(t, "unexpected request", r.URL.Path)
 		return fake{status: 404, body: `{}`}
-	})
-	checks, err := c.ListCIChecks(t.Context(), ref, "aaa")
-	require.NoError(t, err)
-	require.Len(t, checks, 3, "superseded status deduplicated, non-Build policy ignored")
-	assert.Equal(t, "sec/scan", checks[0].Name)
-	assert.Equal(t, "success", checks[0].Conclusion)
-	assert.Equal(t, "CI build", checks[1].Name)
-	assert.Equal(t, "failure", checks[1].Conclusion)
-	assert.True(t, checks[1].Required)
-	assert.Equal(t, "failure", checks[2].Conclusion, "broken counts as failure")
-	assert.False(t, checks[2].Required)
-	assert.Contains(t, policyURL, "artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2F7dafe3e6-d3db-489f-8a09-4967df8053fb%2F7")
-	assert.Contains(t, policyURL, "api-version=7.1-preview.1")
+	}
 }
 
-func TestListCIChecksSkipsPullRequestChecksWhenHeadIsShared(t *testing.T) {
-	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/commits/aaa/statuses"):
-			return fake{status: 200, body: `{"value":[{"id":1,"state":"succeeded","context":{"name":"lint"}}]}`}
-		case strings.HasSuffix(r.URL.Path, "/pullrequests"):
-			return fake{status: 200, body: `{"value":[` + prJSON("7", "") + `,` + prJSON("8", "") + `]}`}
-		case strings.HasSuffix(r.URL.Path, "/policy/evaluations"):
-			return fake{status: 200, body: `{"value":[{"evaluationId":"e1","status":"rejected","configuration":{"isBlocking":true,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241"}}}]}`}
-		}
-		return fake{status: 200, body: `{"value":[]}`}
-	})
-	checks, err := c.ListCIChecks(t.Context(), ref, "aaa")
+func TestListMergeRequestCIChecksKeepsEachPullRequestsOwnChecks(t *testing.T) {
+	var policyURLs []string
+	c := newClient(t, &credential{tokens: []string{"p"}}, sharedHeadCI(t, &policyURLs))
+
+	checks, err := c.ListMergeRequestCIChecks(t.Context(), ref, 7, "aaa")
 	require.NoError(t, err)
-	require.Len(t, checks, 1, "ambiguous head: commit statuses only")
+	require.Len(t, checks, 4, "commit status, deduplicated PR status, two Build policies; non-Build policy ignored")
 	assert.Equal(t, "lint", checks[0].Name)
+	assert.Equal(t, "sec/scan", checks[1].Name)
+	assert.Equal(t, "success", checks[1].Conclusion)
+	assert.Equal(t, "CI build", checks[2].Name)
+	assert.Equal(t, "failure", checks[2].Conclusion)
+	assert.True(t, checks[2].Required)
+	assert.Equal(t, "failure", checks[3].Conclusion, "broken counts as failure")
+	assert.False(t, checks[3].Required)
+	require.Len(t, policyURLs, 1)
+	assert.Contains(t, policyURLs[0], "artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2F7dafe3e6-d3db-489f-8a09-4967df8053fb%2F7")
+	assert.Contains(t, policyURLs[0], "api-version=7.1-preview.1")
+
+	// PR 8 shares the head but sees only its own passing build.
+	checks, err = c.ListMergeRequestCIChecks(t.Context(), ref, 8, "aaa")
+	require.NoError(t, err)
+	require.Len(t, checks, 2)
+	assert.Equal(t, "lint", checks[0].Name)
+	assert.Equal(t, "CI build", checks[1].Name)
+	assert.Equal(t, "success", checks[1].Conclusion)
+}
+
+func TestListMergeRequestCIChecksHeadMismatchReturnsCommitStatusesOnly(t *testing.T) {
+	var policyURLs []string
+	c := newClient(t, &credential{tokens: []string{"p"}}, sharedHeadCI(t, &policyURLs))
+	checks, err := c.ListMergeRequestCIChecks(t.Context(), ref, 7, "bbb")
+	require.NoError(t, err)
+	require.Len(t, checks, 1)
+	assert.Equal(t, "lint", checks[0].Name)
+	assert.Empty(t, policyURLs)
 }
 
 func TestReadsLeaveCIStatusEmpty(t *testing.T) {

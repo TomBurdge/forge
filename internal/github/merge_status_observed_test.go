@@ -955,7 +955,54 @@ func TestCIRefreshStampsCIAtChecksRequest(t *testing.T) {
 	})
 }
 
+// prScopedCIProvider scopes CI to pull requests and records each request.
+type prScopedCIProvider struct {
+	*observingReadProvider
+	asked []string
+}
+
+func (p *prScopedCIProvider) ListMergeRequestCIChecks(
+	_ context.Context, _ platform.RepoRef, number int, sha string,
+) ([]platform.CICheck, error) {
+	p.asked = append(p.asked, strconv.Itoa(number)+"@"+sha)
+	return []platform.CICheck{{Name: "build", Status: "completed", Conclusion: "failure"}}, nil
+}
+
+func TestCIReadsByPullRequestWhenProviderScopesCIToPullRequests(t *testing.T) {
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), d, verifiedDBRepoIdentity(platformRepoRef(observedGitLabRepo)))
+	require.NoError(t, err)
+	mr := observedGitLabMR(seededHead, "clean")
+	mr.Repo = platformRepoRef(observedGitLabRepo)
+	clock := newObservationClock()
+	provider := &prScopedCIProvider{observingReadProvider: &observingReadProvider{
+		syncTestReadProvider: &syncTestReadProvider{
+			kind: platform.KindGitLab, host: "gitlab.example.com",
+			mergeRequests: []platform.MergeRequest{mr},
+		},
+		clock: clock,
+		// The commit alone passes; only the pull request read sees the failure.
+		checks: []platform.CICheck{{Name: "lint", Status: "completed", Conclusion: "success"}},
+	}}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{observedGitLabRepo}, time.Minute, nil, nil)
+	syncer.SetClock(clock.Now)
+	seedObservedMR(t, d, repoID, "")
+
+	require.NoError(t, syncer.SyncMROnProvider(
+		t.Context(), platform.KindGitLab, "gitlab.example.com", "example", "project-a", 1,
+	))
+	assert.Equal(t, []string{"1@" + seededHead}, provider.asked, "detail sync")
+	assert.Equal(t, "failure", readMergeStatus(t, d, repoID).CI)
+
+	_, err = syncer.RefreshMRCIStatusOnProvider(t.Context(), observedGitLabRepo, repoID, 1, seededHead)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1@" + seededHead, "1@" + seededHead}, provider.asked, "CI refresh")
+}
+
 var (
-	_ platform.CIReader           = (*observingReadProvider)(nil)
-	_ platform.MergeRequestReader = (*observingReadProvider)(nil)
+	_ platform.CIReader             = (*observingReadProvider)(nil)
+	_ platform.MergeRequestReader   = (*observingReadProvider)(nil)
+	_ platform.MergeRequestCIReader = (*prScopedCIProvider)(nil)
 )

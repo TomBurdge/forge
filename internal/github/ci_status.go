@@ -61,7 +61,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, fmt.Errorf("resolve CI reader for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	requestedAt := s.nowUTC()
-	checks, err := ciReader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
+	checks, err := listCIChecks(ctx, ciReader, platformRepoRef(repo), number, headSHA)
 	if err != nil {
 		if errors.Is(err, platform.ErrUnsupportedCapability) {
 			return nil, nil
@@ -453,4 +453,13 @@ func ciHasReportedPending(ciChecksJSON string) bool {
 func (s *Syncer) canSpendWorkflowApprovalRefresh(repo RepoRef) bool {
 	budget, ok := s.BudgetForRepo(repo)
 	return !ok || budget == nil || budget.CanSpend(1)
+}
+
+// listCIChecks reads CI by pull request when the provider scopes CI to pull
+// requests, and by head commit otherwise.
+func listCIChecks(ctx context.Context, reader platform.CIReader, ref platform.RepoRef, number int, sha string) ([]platform.CICheck, error) {
+	if pr, ok := reader.(platform.MergeRequestCIReader); ok {
+		return pr.ListMergeRequestCIChecks(ctx, ref, number, sha)
+	}
+	return reader.ListCIChecks(ctx, ref, sha)
 }
