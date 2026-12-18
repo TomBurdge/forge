@@ -60,7 +60,7 @@ func ValidateMCPRepositoryIdentity(identity mcpserver.RepositoryIdentity) error 
 		Provider: identity.Provider, PlatformHost: identity.PlatformHost, Key: identity.Key,
 	}).Valid() {
 		return mcpserver.FieldError("bitbucket_repository_uuid",
-			"Bitbucket Cloud repositories take bitbucket_repository_uuid; every other repository takes platform_repo_id")
+			"Bitbucket Cloud and Azure DevOps repositories take bitbucket_repository_uuid; every other repository takes platform_repo_id")
 	}
 	return nil
 }

@@ -216,9 +216,9 @@ the running daemon over HTTP, and stdio clients should run
 
 Start by calling `kenn_forge_list_repos` to discover provider-aware repository
 filters, stable repository keys, and sync freshness. Each repository has a
-`platform_repo_id`, or a `bitbucket_repository_uuid` for Bitbucket Cloud. Copy
-the returned key into later repository and item references so they keep
-resolving after a rename. A reference with only provider, owner, and name
+`platform_repo_id`, or a `bitbucket_repository_uuid` for Bitbucket Cloud or
+Azure DevOps. Copy the returned key into later repository and item references
+so they keep resolving after a rename. A reference with only provider, owner, and name
 resolves to the repository that currently holds that route. `platform_host`
 defaults to the provider's public host; pass it for self-hosted instances and
 Bitbucket Data Center.

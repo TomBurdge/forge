@@ -34,7 +34,7 @@ type createWorkspaceInput struct {
 		Provider                string    `json:"provider"`
 		PlatformHost            string    `json:"platform_host"`
 		PlatformRepoID          int64     `json:"platform_repo_id,omitempty"`
-		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud"`
+		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers"`
 		Owner                   string    `json:"owner"`
 		Name                    string    `json:"name"`
 		MRNumber                int       `json:"mr_number"`
@@ -50,7 +50,7 @@ type createIssueWorkspaceInput struct {
 	Number       int    `path:"number"`
 	Body         struct {
 		PlatformRepoID          int64     `json:"platform_repo_id,omitempty"`
-		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud"`
+		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers"`
 		GitHeadRef              *string   `json:"git_head_ref,omitempty"`
 		ReuseExistingBranch     bool      `json:"reuse_existing_branch,omitempty"`
 		ReuseExistingDirectory  bool      `json:"reuse_existing_directory,omitempty"`
@@ -68,7 +68,7 @@ type createAdHocWorkspaceInput struct {
 	Name         string `path:"name"`
 	Body         struct {
 		PlatformRepoID          int64     `json:"platform_repo_id,omitempty" doc:"Expected stable repository ID from the catalog"`
-		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud"`
+		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers"`
 		Branch                  *string   `json:"branch,omitempty" doc:"Branch for the new worktree; generated when empty"`
 		SourceRevision          string    `json:"source_revision,omitempty" pattern:"^([0-9a-f]{40})?$" doc:"Full commit ID for a reproducible new workspace"`
 		ReuseExistingBranch     bool      `json:"reuse_existing_branch,omitempty"`

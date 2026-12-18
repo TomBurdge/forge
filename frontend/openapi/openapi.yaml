@@ -2245,7 +2245,7 @@ components:
           readOnly: true
           type: string
         bitbucket_repository_uuid:
-          description: Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+          description: Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
           format: uuid
           type: string
         branch:
@@ -2273,7 +2273,7 @@ components:
           readOnly: true
           type: string
         bitbucket_repository_uuid:
-          description: Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+          description: Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
           format: uuid
           type: string
         branch:
@@ -2470,7 +2470,7 @@ components:
           readOnly: true
           type: string
         bitbucket_repository_uuid:
-          description: Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+          description: Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
           format: uuid
           type: string
         git_head_ref:
@@ -2496,7 +2496,7 @@ components:
           readOnly: true
           type: string
         bitbucket_repository_uuid:
-          description: Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+          description: Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
           format: uuid
           type: string
         git_head_ref:
@@ -2535,7 +2535,7 @@ components:
           readOnly: true
           type: string
         bitbucket_repository_uuid:
-          description: Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+          description: Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
           format: uuid
           type: string
         mr_number:

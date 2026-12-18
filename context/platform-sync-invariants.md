@@ -103,7 +103,7 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
 - **Azure DevOps:** owner is `{org}/{project}` (names may contain spaces),
   routes use `_git`, workspaces fetch the source branch (no `refs/pull/N/head`),
   and a 302 to sign-in is an auth failure, not a redirect to follow. Comment IDs
-  pack `thread<<32 | comment`. Only `dev.azure.com`; no Server or
+  are packed (see `packCommentID`). Only `dev.azure.com`; no Server or
   `visualstudio.com`.
 - **Markdown media:**
   - Serve markdown SVGs with a sandboxed origin and scripts disabled (including

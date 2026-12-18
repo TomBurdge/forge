@@ -320,8 +320,9 @@ Forge signs in with a personal access token (PAT) when one is set, using
 your `az login` session and renews the token before it expires. Set
 `token_env = "AZURE_DEVOPS_EXT_PAT"` to reuse the variable the `az devops`
 extension reads; a PAT saved by `az devops login` is not read. Create the PAT
-with Code (Read) to monitor, plus Code (Read & write) and Pull Request Threads
-(Read & write) to comment, vote, and merge.
+with Code (Read) to monitor, or Code (Read & write) to comment, vote, and
+merge. If Azure refuses comments, the PR threads permission may also be needed.
+These scope requirements are not yet verified against a live organization.
 
 PAT authentication has not been verified against a live Azure DevOps
 organization.

@@ -72281,7 +72281,7 @@ type CreateAdHocWorkspaceHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// BitbucketRepositoryUUID Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+	// BitbucketRepositoryUUID Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
 	BitbucketRepositoryUUID *uuid.UUID `json:"bitbucket_repository_uuid,omitempty"`
 
 	// Branch Branch for the new worktree; generated when empty
@@ -72299,7 +72299,7 @@ type CreateAdHocWorkspaceInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// BitbucketRepositoryUUID Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+	// BitbucketRepositoryUUID Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
 	BitbucketRepositoryUUID *uuid.UUID `json:"bitbucket_repository_uuid,omitempty"`
 
 	// Branch Branch for the new worktree; generated when empty
@@ -72383,7 +72383,7 @@ type CreateIssueWorkspaceHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// BitbucketRepositoryUUID Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+	// BitbucketRepositoryUUID Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
 	BitbucketRepositoryUUID *uuid.UUID `json:"bitbucket_repository_uuid,omitempty"`
 	GitHeadRef              *string    `json:"git_head_ref,omitempty"`
 	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
@@ -72396,7 +72396,7 @@ type CreateIssueWorkspaceInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// BitbucketRepositoryUUID Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+	// BitbucketRepositoryUUID Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
 	BitbucketRepositoryUUID *uuid.UUID `json:"bitbucket_repository_uuid,omitempty"`
 	GitHeadRef              *string    `json:"git_head_ref,omitempty"`
 	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
@@ -72415,7 +72415,7 @@ type CreateWorkspaceInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// BitbucketRepositoryUUID Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud
+	// BitbucketRepositoryUUID Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers
 	BitbucketRepositoryUUID *uuid.UUID `json:"bitbucket_repository_uuid,omitempty"`
 	MrNumber                int64      `json:"mr_number"`
 	Name                    string     `json:"name"`

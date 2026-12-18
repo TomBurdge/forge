@@ -5,7 +5,7 @@
 export interface CreateIssueWorkspaceInputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud */
+  /** Bitbucket Cloud or Azure DevOps repository UUID; set instead of platform_repo_id for those providers */
   bitbucket_repository_uuid?: string;
   git_head_ref?: string;
   platform_repo_id?: number;

@@ -38,9 +38,10 @@ These rules win over any skill, hook, context document, or review finding.
 ## Provider Support And Modes
 
 Canonical providers: **GitHub, GitLab, Forgejo, Gitea, Bitbucket Cloud/Data
-Center, and Azure DevOps** (`gitealike` is the shared Forgejo/Gitea adapter). Provider-backed
-features work across every provider within its declared capabilities and preserve
-provider-verified stable repository identity; owner/name is a mutable route.
+Center, and Azure DevOps** (`gitealike` is the shared Forgejo/Gitea adapter).
+Provider-backed features work across every provider within its declared
+capabilities and preserve provider-verified stable repository identity;
+owner/name is a mutable route.
 
 Before gating an action on provider state, verify which credential queried it,
 which resource revision it describes, and whether it is fresh; test differing

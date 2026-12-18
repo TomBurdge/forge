@@ -30,7 +30,7 @@ func FieldError(field, message string) *Error {
 }
 
 // repositoryKeyFromInput decodes the flat repository key an MCP caller
-// passes: an integer platform_repo_id, or a Bitbucket Cloud UUID. The key is
+// passes: an integer platform_repo_id, or a Bitbucket Cloud or Azure DevOps UUID. The key is
 // zero when the caller passed neither. field prefixes error messages, such
 // as "repo." or "item.".
 func repositoryKeyFromInput(field string, id int64, repositoryUUID string) (platform.RepositoryKey, error) {
@@ -50,7 +50,7 @@ func repositoryKeyFromInput(field string, id int64, repositoryUUID string) (plat
 }
 
 // repositoryKeyFields encodes key as the flat MCP fields: the integer ID, or
-// the canonical Bitbucket Cloud UUID text.
+// the canonical UUID text.
 func repositoryKeyFields(key platform.RepositoryKey) (int64, string) {
 	id, repositoryUUID := key.Wire()
 	if repositoryUUID == uuid.Nil() {
