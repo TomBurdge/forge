@@ -56,6 +56,9 @@ func azureRemote(host, remoteURL string) string {
 	segments := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
+		if !strings.EqualFold(u.Hostname(), host) {
+			return remoteURL
+		}
 		if len(segments) == 4 && segments[2] == "_git" {
 			segments = append(segments[:2:2], segments[3])
 		}
