@@ -78,6 +78,7 @@ func TestAzureDevOpsRemotesRejectAuthorityChanges(t *testing.T) {
 	ref := RepoRef{Platform: KindAzureDevOps, Host: DefaultAzureDevOpsHost, Owner: "example-org/Example Project", Name: "widgets"}
 	for _, remote := range []string{
 		"https://dev.azure.com:8443/example-org/Example%20Project/_git/widgets",
+		"https://dev.azure.com/example-org/Example%20Project/_git/widgets#x",
 	} {
 		t.Run(remote, func(t *testing.T) {
 			require.Error(t, ValidateRemoteHost(KindAzureDevOps, DefaultAzureDevOpsHost, remote))

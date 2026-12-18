@@ -43,7 +43,6 @@ func ValidateRemoteIdentity(ref RepoRef, remoteURL string) error {
 // azureRemote rewrites Azure DevOps HTTPS (_git) and SSH (v3/) remotes to
 // https://host/{org}/{project}/{repo}, keeping %20 escapes for kit's url.Parse.
 func azureRemote(host, remoteURL string) string {
-	authority := host
 	u, err := url.Parse(remoteURL)
 	if err != nil || u.Host == "" {
 		prefix, path, ok := strings.Cut(remoteURL, ":")
@@ -60,8 +59,6 @@ func azureRemote(host, remoteURL string) string {
 		if !strings.EqualFold(u.Hostname(), host) {
 			return remoteURL
 		}
-		// Keep the remote's own scheme and port so kit validates what is cloned.
-		authority = u.Scheme + "://" + u.Host
 		if len(segments) == 4 && segments[2] == "_git" {
 			segments = append(segments[:2:2], segments[3])
 		}
@@ -70,13 +67,16 @@ func azureRemote(host, remoteURL string) string {
 			return remoteURL
 		}
 		segments = segments[1:]
+		u.Scheme, u.Host = "https", host
 	default:
 		return remoteURL
 	}
-	if !strings.Contains(authority, "://") {
-		authority = "https://" + authority
-	}
-	return authority + "/" + strings.Join(segments, "/")
+	// Rebuilding from u keeps the HTTPS remote's scheme, port, query and
+	// fragment so kit's syntax checks still see what would be cloned.
+	u.User = nil
+	u.RawPath = "/" + strings.Join(segments, "/")
+	u.Path, _ = url.PathUnescape(u.RawPath)
+	return u.String()
 }
 
 func repositoryRemote(kind Kind, host, remoteURL string) string {
