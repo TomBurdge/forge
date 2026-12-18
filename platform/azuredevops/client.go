@@ -56,7 +56,7 @@ func setAuthHeader(r *http.Request, token string) {
 func (*Client) Platform() platform.Kind { return platform.KindAzureDevOps }
 func (c *Client) Host() string          { return c.host }
 func (*Client) Capabilities() platform.Capabilities {
-	return platform.Capabilities{ReadRepositories: true, ReadMergeRequests: true, ReadComments: true, ReadCI: true, ReadAuthenticatedUser: true}
+	return platform.Capabilities{ReadRepositories: true, ReadMergeRequests: true, ReadComments: true, ReadCI: true, ReadAuthenticatedUser: true, CommentMutation: true, ThreadReply: true, ReadReviewThreads: true, ReviewThreadResolution: true}
 }
 
 // orgURL is the organization-level API root.

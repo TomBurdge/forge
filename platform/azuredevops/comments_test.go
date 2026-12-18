@@ -1,0 +1,133 @@
+package azuredevops_test
+
+import (
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/azuredevops"
+)
+
+type seen struct {
+	method, path string
+	body         map[string]any
+}
+
+func record(t *testing.T, status int, body string) (*azuredevops.Client, *[]seen) {
+	t.Helper()
+	var calls []seen
+	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+		s := seen{method: r.Method, path: r.URL.Path}
+		if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
+			require.NoError(t, json.Unmarshal(raw, &s.body))
+		}
+		calls = append(calls, s)
+		if r.Method == http.MethodGet && body != "" {
+			return fake{status: 200, body: `{"id":12,"comments":[{"id":1,"content":"root"},{"id":2,"content":"r"}]}`}
+		}
+		return fake{status: status, body: body}
+	})
+	return c, &calls
+}
+
+const commentJSON = `{"id":3,"commentType":"text","content":"hi","author":{"uniqueName":"ada@example.com"},"publishedDate":"2026-01-02T03:04:05Z"}`
+
+func TestEditCommentTargetsThread(t *testing.T) {
+	c, calls := record(t, 200, commentJSON)
+	ev, err := c.EditMergeRequestComment(t.Context(), ref, 7, 12<<32|3, "new")
+	require.NoError(t, err)
+	got := (*calls)[len(*calls)-1]
+	assert.Equal(t, http.MethodPatch, got.method)
+	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads/12/comments/3", got.path)
+	assert.Equal(t, "new", got.body["content"])
+	assert.Equal(t, int64(12<<32|3), ev.PlatformID)
+	assert.Equal(t, "12", ev.ThreadID)
+
+	require.NoError(t, c.DeleteMergeRequestComment(t.Context(), ref, 7, 12<<32|3))
+	got = (*calls)[len(*calls)-1]
+	assert.Equal(t, http.MethodDelete, got.method)
+	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads/12/comments/3", got.path)
+}
+
+func TestCreateCommentStartsThread(t *testing.T) {
+	c, calls := record(t, 200, `{"id":408,"comments":[`+commentJSON[:6]+`1`+commentJSON[7:]+`]}`)
+	ev, err := c.CreateMergeRequestComment(t.Context(), ref, 7, "hi")
+	require.NoError(t, err)
+	got := (*calls)[0]
+	assert.Equal(t, http.MethodPost, got.method)
+	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads", got.path)
+	assert.Equal(t, "active", got.body["status"])
+	assert.NotContains(t, got.body, "threadContext")
+	first := got.body["comments"].([]any)[0].(map[string]any)
+	assert.Equal(t, "hi", first["content"])
+	assert.EqualValues(t, 0, first["parentCommentId"])
+	assert.EqualValues(t, 1, first["commentType"])
+	assert.Equal(t, int64(408<<32|1), ev.PlatformID)
+}
+
+func TestReplyUsesRootComment(t *testing.T) {
+	c, calls := record(t, 200, commentJSON)
+	ev, err := c.ReplyToThread(t.Context(), ref, 7, "12", "re")
+	require.NoError(t, err)
+	require.Len(t, *calls, 2)
+	assert.Equal(t, http.MethodGet, (*calls)[0].method)
+	post := (*calls)[1]
+	assert.Equal(t, http.MethodPost, post.method)
+	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads/12/comments", post.path)
+	assert.EqualValues(t, 1, post.body["parentCommentId"])
+	assert.Equal(t, "12", ev.ThreadID)
+	_, err = c.ReplyToThread(t.Context(), ref, 7, "x", "re")
+	require.Error(t, err)
+}
+
+func TestResolveSetsFixedAndUnresolveSetsActive(t *testing.T) {
+	c, calls := record(t, 200, `{"id":12}`)
+	require.NoError(t, c.ResolveDiffReviewThread(t.Context(), ref, 7, "12"))
+	require.NoError(t, c.UnresolveDiffReviewThread(t.Context(), ref, 7, "12"))
+	assert.Equal(t, "/example-org/Example Project/_apis/git/repositories/widgets/pullRequests/7/threads/12", (*calls)[0].path)
+	assert.Equal(t, http.MethodPatch, (*calls)[0].method)
+	assert.Equal(t, "fixed", (*calls)[0].body["status"])
+	assert.Equal(t, "active", (*calls)[1].body["status"])
+}
+
+func TestReviewThreadsMapRightAndLeftRanges(t *testing.T) {
+	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{"/pullRequests/7/threads": {status: 200, body: `{"value":[
+	 {"id":1,"status":"active","lastUpdatedDate":"2026-01-02T03:04:06Z","threadContext":{"filePath":"/src/a.go","rightFileStart":{"line":10,"offset":1},"rightFileEnd":{"line":12,"offset":5}},
+	  "comments":[{"id":1,"commentType":"text","content":"range","author":{"uniqueName":"ada@example.com"},"publishedDate":"2026-01-02T03:04:05Z"}]},
+	 {"id":2,"status":"wontFix","threadContext":{"filePath":"/src/b.go","leftFileStart":{"line":4,"offset":1},"leftFileEnd":{"line":4,"offset":9}},
+	  "comments":[{"id":1,"commentType":"text","content":"left","author":{"uniqueName":"bob@example.com"}}]},
+	 {"id":3,"comments":[{"id":1,"commentType":"text","content":"pr level"}]},
+	 {"id":4,"isDeleted":true,"threadContext":{"filePath":"/c.go","rightFileStart":{"line":1},"rightFileEnd":{"line":1}},"comments":[{"id":1,"content":"x"}]}]}`}}))
+	threads, err := c.ListMergeRequestReviewThreads(t.Context(), ref, 7)
+	require.NoError(t, err)
+	require.Len(t, threads, 2)
+	r := threads[0].Range
+	assert.Equal(t, "src/a.go", r.Path)
+	assert.Equal(t, "RIGHT", r.Side)
+	assert.Equal(t, 12, r.Line)
+	require.NotNil(t, r.StartLine)
+	assert.Equal(t, 10, *r.StartLine)
+	assert.False(t, threads[0].Resolved)
+	assert.Equal(t, "1", threads[0].ProviderThreadID)
+	assert.Equal(t, "1", threads[0].ProviderCommentID)
+	assert.Equal(t, "range", threads[0].Body)
+	l := threads[1].Range
+	assert.Equal(t, "LEFT", l.Side)
+	assert.Equal(t, 4, l.Line)
+	assert.Nil(t, l.StartLine)
+	assert.True(t, threads[1].Resolved)
+}
+
+func TestIssueCommentsUnsupported(t *testing.T) {
+	c := newClient(t, &credential{tokens: []string{"p"}}, router(nil))
+	_, err := c.CreateIssueComment(t.Context(), ref, 1, "x")
+	require.ErrorIs(t, err, platform.ErrUnsupportedCapability)
+	_, err = c.EditIssueComment(t.Context(), ref, 1, 1, "x")
+	require.ErrorIs(t, err, platform.ErrUnsupportedCapability)
+	require.ErrorIs(t, c.DeleteIssueComment(t.Context(), ref, 1, 1), platform.ErrUnsupportedCapability)
+	assert.True(t, c.Capabilities().CommentMutation && c.Capabilities().ThreadReply && c.Capabilities().ReadReviewThreads && c.Capabilities().ReviewThreadResolution)
+}

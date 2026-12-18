@@ -128,10 +128,27 @@ func cleanCloneURL(raw string) string {
 
 // Shared with the review-thread reader.
 type thread struct {
-	ID          int64     `json:"id"`
-	IsDeleted   bool      `json:"isDeleted"`
-	LastUpdated time.Time `json:"lastUpdatedDate"`
-	Comments    []comment `json:"comments"`
+	ID            int64          `json:"id"`
+	Status        string         `json:"status"`
+	IsDeleted     bool           `json:"isDeleted"`
+	LastUpdated   time.Time      `json:"lastUpdatedDate"`
+	ThreadContext *threadContext `json:"threadContext,omitzero"`
+	Comments      []comment      `json:"comments"`
+}
+
+// threadContext anchors a thread to file lines; absent on PR-level threads.
+// Lines are 1-based; paths start with "/".
+type threadContext struct {
+	FilePath       string   `json:"filePath"`
+	LeftFileStart  *filePos `json:"leftFileStart,omitzero"`
+	LeftFileEnd    *filePos `json:"leftFileEnd,omitzero"`
+	RightFileStart *filePos `json:"rightFileStart,omitzero"`
+	RightFileEnd   *filePos `json:"rightFileEnd,omitzero"`
+}
+
+type filePos struct {
+	Line   int `json:"line"`
+	Offset int `json:"offset"`
 }
 
 type comment struct {

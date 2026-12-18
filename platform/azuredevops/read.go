@@ -193,6 +193,11 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 	return mrs, nil
 }
 
+func (c *Client) webURL(ref platform.RepoRef) string {
+	org, project, _ := strings.Cut(ref.Owner, "/")
+	return "https://" + c.host + "/" + url.PathEscape(org) + "/" + url.PathEscape(project) + "/_git/" + url.PathEscape(ref.Name)
+}
+
 func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRef, number int) ([]platform.MergeRequestEvent, error) {
 	u, err := c.repoURL(ref)
 	if err != nil {
@@ -202,8 +207,7 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 	if err != nil {
 		return nil, err
 	}
-	org, project, _ := strings.Cut(ref.Owner, "/")
-	webURL := "https://" + c.host + "/" + url.PathEscape(org) + "/" + url.PathEscape(project) + "/_git/" + url.PathEscape(ref.Name)
+	webURL := c.webURL(ref)
 	events := []platform.MergeRequestEvent{}
 	for _, t := range threads.Value {
 		if t.IsDeleted {
