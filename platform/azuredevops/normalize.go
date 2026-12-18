@@ -20,8 +20,8 @@ func packCommentID(threadID, commentID int64) (int64, error) {
 }
 
 func unpackCommentID(id int64) (threadID, commentID int64, err error) {
-	threadID, commentID = id>>32, id&math.MaxInt32
-	if id < 0 || threadID < 1 || commentID < 1 {
+	threadID, commentID = id>>32, id&0xFFFFFFFF
+	if id < 0 || threadID < 1 || commentID < 1 || threadID > math.MaxInt32 || commentID > math.MaxInt32 {
 		return 0, 0, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "comment_id"}
 	}
 	return threadID, commentID, nil
@@ -121,9 +121,10 @@ func cleanCloneURL(raw string) string {
 
 // Shared with the review-thread reader.
 type thread struct {
-	ID        int64     `json:"id"`
-	IsDeleted bool      `json:"isDeleted"`
-	Comments  []comment `json:"comments"`
+	ID          int64     `json:"id"`
+	IsDeleted   bool      `json:"isDeleted"`
+	LastUpdated time.Time `json:"lastUpdatedDate"`
+	Comments    []comment `json:"comments"`
 }
 
 type comment struct {
@@ -148,24 +149,6 @@ func (c *Client) normalizeEvent(ref platform.RepoRef, webURL string, number int,
 		// unverified: the discussionId deep link is not in the REST reference
 		DirectURL: webURL + "/pullrequest/" + strconv.Itoa(number) + "?discussionId=" + strconv.FormatInt(t.ID, 10),
 	}, nil
-}
-
-// rollUp reduces Azure status and policy states to the shared CI vocabulary.
-func rollUp(states []string) string {
-	out := ""
-	for _, s := range states {
-		switch s {
-		case "failed", "rejected", "error":
-			return "failure"
-		case "pending", "queued", "running":
-			out = "pending"
-		case "succeeded", "approved":
-			if out == "" {
-				out = "success"
-			}
-		}
-	}
-	return out
 }
 
 type commitStatus struct {
@@ -194,6 +177,65 @@ func (s commitStatus) check(ref platform.RepoRef) platform.CICheck {
 	case "succeeded":
 		check.Status, check.Conclusion = "completed", "success"
 	case "failed", "error":
+		check.Status, check.Conclusion = "completed", "failure"
+	case "notApplicable":
+		check.Status, check.Conclusion = "completed", "skipped"
+	}
+	return check
+}
+
+// latestStatuses keeps the newest (highest id) status per genre/name context:
+// Azure services supersede a status by posting another one.
+func latestStatuses(all []commitStatus) []commitStatus {
+	latest := map[string]commitStatus{}
+	order := []string{}
+	for _, s := range all {
+		key := s.Context.Genre + "/" + s.Context.Name
+		old, seen := latest[key]
+		if !seen {
+			order = append(order, key)
+		}
+		if !seen || s.ID > old.ID {
+			latest[key] = s
+		}
+	}
+	out := make([]commitStatus, 0, len(order))
+	for _, k := range order {
+		out = append(out, latest[k])
+	}
+	return out
+}
+
+// buildPolicyTypeID is Azure's built-in Build validation policy type.
+const buildPolicyTypeID = "0609b952-1397-4640-95ec-e00a01b2c241"
+
+type evaluation struct {
+	ID            string `json:"evaluationId"`
+	Status        string `json:"status"`
+	Configuration struct {
+		IsBlocking bool `json:"isBlocking"`
+		Type       struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"displayName"`
+		} `json:"type"`
+		Settings struct {
+			DisplayName string `json:"displayName"`
+		} `json:"settings"`
+	} `json:"configuration"`
+}
+
+func (e evaluation) check(ref platform.RepoRef) platform.CICheck {
+	name := e.Configuration.Settings.DisplayName
+	if name == "" {
+		name = e.Configuration.Type.DisplayName
+	}
+	check := platform.CICheck{Repo: ref, PlatformExternalID: e.ID, Name: name, App: "Azure DevOps", Status: "queued", Required: e.Configuration.IsBlocking}
+	switch e.Status {
+	case "running":
+		check.Status = "in_progress"
+	case "approved":
+		check.Status, check.Conclusion = "completed", "success"
+	case "rejected", "broken":
 		check.Status, check.Conclusion = "completed", "failure"
 	case "notApplicable":
 		check.Status, check.Conclusion = "completed", "skipped"

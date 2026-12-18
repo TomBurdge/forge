@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"go.kenn.io/forge/platform"
@@ -108,47 +110,42 @@ func (c *Client) ListRepositories(ctx context.Context, owner string, opts platfo
 	return repos, nil
 }
 
-func (c *Client) mergeRequest(ctx context.Context, ref platform.RepoRef, prURL string, p pullRequest) platform.MergeRequest {
-	mr := p.normalize(ref)
-	mr.CIStatus = c.ciStatus(ctx, ref, prURL, p)
-	return mr
-}
-
-// ciStatus is best effort: a failed CI read leaves the status unknown rather
-// than failing the pull request read.
-func (c *Client) ciStatus(ctx context.Context, ref platform.RepoRef, prURL string, p pullRequest) string {
-	project, err := c.projectURL(ref)
+// activity is the newest of creation, closing, and any thread update: Azure
+// PRs have no updated timestamp, but pushes, votes, and comments all write
+// threads. A failed threads read falls back to creation/closing and warns
+// once per call (warned); the next cycle self-heals.
+func (c *Client) activity(ctx context.Context, prURL string, p pullRequest, warned *bool) (time.Time, error) {
+	latest := p.Created
+	if p.Closed.After(latest) {
+		latest = p.Closed
+	}
+	threads, err := request[listPage[thread]](ctx, c, http.MethodGet, prURL+"/threads", nil)
 	if err != nil {
-		return ""
+		if ctx.Err() != nil {
+			return latest, ctx.Err()
+		}
+		if !*warned {
+			*warned = true
+			slog.Warn("azure devops: read pull request threads for activity", "pr", p.ID, "err", err)
+		}
+		return latest, nil
 	}
-	statuses, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, prURL+"/statuses", nil)
-	if err != nil {
-		slog.Warn("azure devops: read pull request statuses", "pr", p.ID, "err", err)
-		return ""
-	}
-	states := make([]string, 0, len(statuses.Value))
-	for _, s := range statuses.Value {
-		states = append(states, s.State)
-	}
-	artifact := "vstfs:///CodeReview/CodeReviewId/" + p.Repository.Project.ID + "/" + strconv.Itoa(p.ID)
-	evals, err := request[listPage[struct {
-		Status        string `json:"status"`
-		Configuration struct {
-			Type struct {
-				DisplayName string `json:"displayName"`
-			} `json:"type"`
-		} `json:"configuration"`
-	}]](ctx, c, http.MethodGet, project+"/policy/evaluations?api-version=7.1-preview.1&artifactId="+url.QueryEscape(artifact), nil)
-	if err != nil {
-		slog.Warn("azure devops: read policy evaluations", "pr", p.ID, "err", err)
-		return ""
-	}
-	for _, e := range evals.Value {
-		if e.Configuration.Type.DisplayName == "Build" {
-			states = append(states, e.Status)
+	for _, t := range threads.Value {
+		if t.LastUpdated.After(latest) {
+			latest = t.LastUpdated
 		}
 	}
-	return rollUp(states)
+	return latest, nil
+}
+
+func (c *Client) mergeRequest(ctx context.Context, ref platform.RepoRef, prURL string, p pullRequest, warned *bool) (platform.MergeRequest, error) {
+	mr := p.normalize(ref)
+	at, err := c.activity(ctx, prURL, p, warned)
+	if err != nil {
+		return mr, err
+	}
+	mr.UpdatedAt, mr.LastActivityAt = at.UTC(), at.UTC()
+	return mr, nil
 }
 
 func (c *Client) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
@@ -160,8 +157,11 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref platform.RepoRef, numb
 	if err != nil {
 		return platform.MergeRequest{}, err
 	}
-	return c.mergeRequest(ctx, ref, u+"/pullRequests/"+strconv.Itoa(number), p), nil
+	return c.mergeRequest(ctx, ref, u+"/pullRequests/"+strconv.Itoa(number), p, new(bool))
 }
+
+// listDescriptionLimit is where Azure truncates descriptions in list results.
+const listDescriptionLimit = 400
 
 func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
 	u, err := c.repoURL(ref)
@@ -173,8 +173,23 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 		return nil, err
 	}
 	mrs := make([]platform.MergeRequest, 0, len(rows))
+	warned := false
 	for _, p := range rows {
-		mrs = append(mrs, c.mergeRequest(ctx, ref, u+"/pullRequests/"+strconv.Itoa(p.ID), p))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if utf8.RuneCountInString(p.Description) >= listDescriptionLimit {
+			full, err := request[pullRequest](ctx, c, http.MethodGet, u+"/pullrequests/"+strconv.Itoa(p.ID), nil)
+			if err != nil {
+				return nil, err
+			}
+			p.Description = full.Description
+		}
+		mr, err := c.mergeRequest(ctx, ref, u+"/pullRequests/"+strconv.Itoa(p.ID), p, &warned)
+		if err != nil {
+			return nil, err
+		}
+		mrs = append(mrs, mr)
 	}
 	return mrs, nil
 }
@@ -209,6 +224,11 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 	return events, nil
 }
 
+// ListCIChecks is the single CI source: commit statuses plus the statuses and
+// Build policy evaluations of the active PRs whose source head is sha.
+// Microsoft's 7.1 pullrequestquery documents only lastMergeCommit and commit
+// query types, neither of which matches a PR's source head, so the active list
+// is matched instead.
 func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha string) ([]platform.CICheck, error) {
 	u, err := c.repoURL(ref)
 	if err != nil {
@@ -222,18 +242,52 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	for _, s := range rows.Value {
 		checks = append(checks, s.check(ref))
 	}
+	active, err := pages[pullRequest](ctx, c, u+"/pullrequests?searchCriteria.status=active")
+	if err != nil {
+		return nil, err
+	}
+	project, err := c.projectURL(ref)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range active {
+		if p.SourceHead.CommitID != sha {
+			continue
+		}
+		prURL := u + "/pullRequests/" + strconv.Itoa(p.ID)
+		statuses, err := request[listPage[commitStatus]](ctx, c, http.MethodGet, prURL+"/statuses", nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range latestStatuses(statuses.Value) {
+			checks = append(checks, s.check(ref))
+		}
+		artifact := "vstfs:///CodeReview/CodeReviewId/" + p.Repository.Project.ID + "/" + strconv.Itoa(p.ID)
+		evals, err := request[listPage[evaluation]](ctx, c, http.MethodGet, project+"/policy/evaluations?api-version=7.1-preview.1&artifactId="+url.QueryEscape(artifact), nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range evals.Value {
+			if e.Configuration.Type.ID == buildPolicyTypeID {
+				checks = append(checks, e.check(ref))
+			}
+		}
+	}
 	return checks, nil
 }
 
-type viewerKey struct {
-	org   string
-	token [sha256.Size]byte
-}
+type viewerKey = [sha256.Size]byte
 
 type viewer struct{ id, account string }
 
+type viewerEntry struct {
+	token viewerKey
+	viewer
+}
+
 // connectionData reads the signed-in identity once per org and token, so a
-// credential change never serves the previous user's identity.
+// credential change never serves the previous user's identity. The mutex is
+// not held across the HTTP call.
 func (c *Client) connectionData(ctx context.Context, org string) (viewer, error) {
 	if c.source == nil {
 		return viewer{}, &platform.Error{Code: platform.ErrCodeMissingToken, Provider: c.Platform(), PlatformHost: c.host}
@@ -242,13 +296,14 @@ func (c *Client) connectionData(ctx context.Context, org string) (viewer, error)
 	if err != nil {
 		return viewer{}, err
 	}
-	key := viewerKey{org: org, token: sha256.Sum256([]byte(token))}
+	key := sha256.Sum256([]byte(token))
 	c.viewerMu.Lock()
-	defer c.viewerMu.Unlock()
-	if v, ok := c.viewers[key]; ok {
-		return v, nil
+	e, ok := c.viewers[org]
+	c.viewerMu.Unlock()
+	if ok && e.token == key {
+		return e.viewer, nil
 	}
-	data, err := request[struct {
+	data, err := send[struct {
 		AuthenticatedUser struct {
 			ID         string `json:"id"`
 			Properties struct {
@@ -257,7 +312,7 @@ func (c *Client) connectionData(ctx context.Context, org string) (viewer, error)
 				} `json:"Account"`
 			} `json:"properties"`
 		} `json:"authenticatedUser"`
-	}](ctx, c, http.MethodGet, c.orgURL(org)+"/connectionData", nil)
+	}](ctx, c, http.MethodGet, c.orgURL(org)+"/connectionData", nil, false)
 	if err != nil {
 		return viewer{}, err
 	}
@@ -265,16 +320,16 @@ func (c *Client) connectionData(ctx context.Context, org string) (viewer, error)
 	if v.id == "" || v.account == "" {
 		return viewer{}, platform.ProviderContract(c.Platform(), c.host, "connectionData", errors.New("missing authenticated user"))
 	}
+	c.viewerMu.Lock()
 	if c.viewers == nil {
-		c.viewers = map[viewerKey]viewer{}
+		c.viewers = map[string]viewerEntry{}
 	}
-	c.viewers[key] = v
+	c.viewers[org] = viewerEntry{token: key, viewer: v}
+	c.viewerMu.Unlock()
 	return v, nil
 }
 
 // viewerID is the signed-in user's Azure identity id, used to match review votes.
-//
-//nolint:unused // used by the review actions in a later change
 func (c *Client) viewerID(ctx context.Context, org string) (string, error) {
 	v, err := c.connectionData(ctx, org)
 	return v.id, err

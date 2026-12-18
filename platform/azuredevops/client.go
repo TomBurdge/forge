@@ -30,7 +30,7 @@ type Client struct {
 	source  platform.CredentialSource
 
 	viewerMu sync.Mutex
-	viewers  map[viewerKey]viewer
+	viewers  map[string]viewerEntry // one entry per org
 }
 
 func NewClient(host string, source platform.CredentialSource, transport http.RoundTripper, rate platform.RateObserver) (*Client, error) {
@@ -100,6 +100,12 @@ type apiError struct {
 }
 
 func request[T any](ctx context.Context, c *Client, method, rawURL string, body any) (T, error) {
+	return send[T](ctx, c, method, rawURL, body, true)
+}
+
+// send is request with control over the default api-version; connectionData
+// has no documented 7.1 and is called without one.
+func send[T any](ctx context.Context, c *Client, method, rawURL string, body any, withVersion bool) (T, error) {
 	var result T
 	var data []byte
 	var err error
@@ -108,7 +114,7 @@ func request[T any](ctx context.Context, c *Client, method, rawURL string, body 
 			return result, err
 		}
 	}
-	if !strings.Contains(rawURL, "api-version=") {
+	if withVersion && !strings.Contains(rawURL, "api-version=") {
 		sep := "?"
 		if strings.Contains(rawURL, "?") {
 			sep = "&"

@@ -29,6 +29,8 @@ func TestPackCommentIDRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, id, other)
 
+	_, _, err = unpackCommentID(1<<32 | 1<<31 | 1) // comment half has bit 31 set
+	require.Error(t, err)
 	_, _, err = unpackCommentID(5)
 	require.Error(t, err)
 	_, err = packCommentID(0, 1)
@@ -75,4 +77,15 @@ func TestRepoURLRequiresOrgAndProject(t *testing.T) {
 	u, err := c.projectURL(platform.RepoRef{Platform: platform.KindAzureDevOps, Host: "dev.azure.com", Owner: "example-org/Example Project"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://dev.azure.com/example-org/Example%20Project/_apis", u)
+}
+
+func TestViewerIDReturnsAuthenticatedUserID(t *testing.T) {
+	c, err := NewClient("dev.azure.com", staticToken("p"), platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"authenticatedUser":{"id":"11111111-1111-4111-8111-111111111111","properties":{"Account":{"$value":"ada@example.com"}}}}`
+		return &http.Response{StatusCode: http.StatusOK, Status: "OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	}), nil)
+	require.NoError(t, err)
+	id, err := c.viewerID(t.Context(), "example-org")
+	require.NoError(t, err)
+	assert.Equal(t, "11111111-1111-4111-8111-111111111111", id)
 }

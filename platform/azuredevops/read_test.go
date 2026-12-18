@@ -1,13 +1,16 @@
 package azuredevops_test
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/platform"
 )
 
 const prRepo = `"repository":{"id":"05fb47b8-fcd5-419c-9a5a-12c645fbe387","name":"widgets","remoteUrl":"https://example-org@dev.azure.com/example-org/Example%20Project/_git/widgets","webUrl":"https://dev.azure.com/example-org/Example%20Project/_git/widgets","project":{"id":"7dafe3e6-d3db-489f-8a09-4967df8053fb","name":"Example Project"}}`
@@ -87,34 +90,6 @@ func TestReviewDecisionWaitingForAuthorWins(t *testing.T) {
 	assert.Equal(t, "CHANGES_REQUESTED", mr.ReviewDecision)
 }
 
-func TestCIStatusRollUp(t *testing.T) {
-	routes := map[string]fake{
-		"/pullrequests/7":          {status: 200, body: prJSON("7", "")},
-		"/pullRequests/7/statuses": {status: 200, body: `{"value":[{"state":"succeeded","context":{"name":"lint"}}]}`},
-		"/policy/evaluations": {status: 200, body: `{"value":[
-			{"status":"rejected","configuration":{"type":{"displayName":"Build"}}},
-			{"status":"rejected","configuration":{"type":{"displayName":"Minimum number of reviewers"}}}]}`},
-	}
-	var policyURL string
-	h := router(routes)
-	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
-		if strings.HasSuffix(r.URL.Path, "/policy/evaluations") {
-			policyURL = r.URL.String()
-		}
-		return h(r)
-	})
-	mr, err := c.GetMergeRequest(t.Context(), ref, 7)
-	require.NoError(t, err)
-	assert.Equal(t, "failure", mr.CIStatus)
-	assert.Contains(t, policyURL, "artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2F7dafe3e6-d3db-489f-8a09-4967df8053fb%2F7")
-	assert.Contains(t, policyURL, "api-version=7.1-preview.1")
-
-	routes["/policy/evaluations"] = fake{status: 500, body: `{"message":"down"}`}
-	mr, err = c.GetMergeRequest(t.Context(), ref, 7)
-	require.NoError(t, err)
-	assert.Empty(t, mr.CIStatus, "a failed CI read leaves the status unknown")
-}
-
 func TestListOpenMergeRequestsPages(t *testing.T) {
 	page := func(from, n int) string {
 		var rows []string
@@ -135,7 +110,7 @@ func TestListOpenMergeRequestsPages(t *testing.T) {
 			}
 			return fake{status: 200, body: page(101, 2)}
 		}
-		return fake{status: 404, body: `{}`} // CI reads are optional
+		return fake{status: 200, body: `{"value":[]}`}
 	})
 	mrs, err := c.ListOpenMergeRequests(t.Context(), ref)
 	require.NoError(t, err)
@@ -173,6 +148,7 @@ func TestAuthenticatedUserFromConnectionData(t *testing.T) {
 	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
 		n++
 		assert.Equal(t, "/example-org/_apis/connectionData", r.URL.Path)
+		assert.NotContains(t, r.URL.RawQuery, "api-version")
 		return fake{status: 200, body: connectionJSON}
 	})
 	user, err := c.AuthenticatedUser(t.Context(), ref)
@@ -185,10 +161,13 @@ func TestAuthenticatedUserFromConnectionData(t *testing.T) {
 }
 
 func TestListCIChecksCommitStatuses(t *testing.T) {
-	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{"/commits/aaa/statuses": {status: 200, body: `{"value":[
+	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{
+		"/commits/aaa/statuses": {status: 200, body: `{"value":[
 	 {"id":1,"state":"succeeded","description":"ok","context":{"name":"lint","genre":"ci"},"targetUrl":"https://ci.example.com/1","creationDate":"2026-01-02T03:04:05Z"},
 	 {"id":2,"state":"failed","context":{"name":"test"}},
-	 {"id":3,"state":"pending","context":{"name":"deploy"}}]}`}}))
+	 {"id":3,"state":"pending","context":{"name":"deploy"}}]}`},
+		"/pullrequests": {status: 200, body: `{"value":[]}`},
+	}))
 	checks, err := c.ListCIChecks(t.Context(), ref, "aaa")
 	require.NoError(t, err)
 	require.Len(t, checks, 3)
@@ -198,4 +177,141 @@ func TestListCIChecksCommitStatuses(t *testing.T) {
 	assert.Equal(t, "failure", checks[1].Conclusion)
 	assert.Equal(t, "in_progress", checks[2].Status)
 	assert.Equal(t, ref, checks[0].Repo)
+}
+
+func TestListCIChecksIncludesPullRequestScopedChecks(t *testing.T) {
+	other := strings.Replace(prJSON("9", ""), `"commitId":"aaa"`, `"commitId":"zzz"`, 1)
+	var policyURL string
+	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/commits/aaa/statuses"):
+			return fake{status: 200, body: `{"value":[]}`}
+		case strings.HasSuffix(r.URL.Path, "/pullrequests"):
+			return fake{status: 200, body: `{"value":[` + prJSON("7", "") + `,` + other + `]}`}
+		case strings.HasSuffix(r.URL.Path, "/pullRequests/7/statuses"):
+			assert.NotContains(t, r.URL.Path, "/9/")
+			return fake{status: 200, body: `{"value":[
+			 {"id":10,"state":"pending","context":{"name":"scan","genre":"sec"}},
+			 {"id":11,"state":"succeeded","context":{"name":"scan","genre":"sec"}}]}`}
+		case strings.HasSuffix(r.URL.Path, "/policy/evaluations"):
+			policyURL = r.URL.String()
+			return fake{status: 200, body: `{"value":[
+			 {"evaluationId":"e1","status":"rejected","configuration":{"isBlocking":true,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241","displayName":"Build"},"settings":{"displayName":"CI build"}}},
+			 {"evaluationId":"e2","status":"broken","configuration":{"isBlocking":false,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241","displayName":"Build"}}},
+			 {"evaluationId":"e3","status":"rejected","configuration":{"isBlocking":true,"type":{"id":"fa4e907d-c16b-4a4c-9dfa-4906e5d171dd","displayName":"Minimum number of reviewers"}}}]}`}
+		}
+		return fake{status: 404, body: `{}`}
+	})
+	checks, err := c.ListCIChecks(t.Context(), ref, "aaa")
+	require.NoError(t, err)
+	require.Len(t, checks, 3, "superseded status deduplicated, non-Build policy ignored")
+	assert.Equal(t, "sec/scan", checks[0].Name)
+	assert.Equal(t, "success", checks[0].Conclusion)
+	assert.Equal(t, "CI build", checks[1].Name)
+	assert.Equal(t, "failure", checks[1].Conclusion)
+	assert.True(t, checks[1].Required)
+	assert.Equal(t, "failure", checks[2].Conclusion, "broken counts as failure")
+	assert.False(t, checks[2].Required)
+	assert.Contains(t, policyURL, "artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2F7dafe3e6-d3db-489f-8a09-4967df8053fb%2F7")
+	assert.Contains(t, policyURL, "api-version=7.1-preview.1")
+}
+
+func TestReadsLeaveCIStatusEmpty(t *testing.T) {
+	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{
+		"/pullrequests/7":         {status: 200, body: prJSON("7", "")},
+		"/pullRequests/7/threads": {status: 200, body: `{"value":[]}`},
+	}))
+	mr, err := c.GetMergeRequest(t.Context(), ref, 7)
+	require.NoError(t, err)
+	assert.Empty(t, mr.CIStatus)
+}
+
+func TestActivityFromThreads(t *testing.T) {
+	routes := map[string]fake{
+		"/pullrequests/7":         {status: 200, body: prJSON("7", "")},
+		"/pullRequests/7/threads": {status: 200, body: `{"value":[{"id":1,"lastUpdatedDate":"2026-03-04T05:06:07Z","comments":[]},{"id":2,"lastUpdatedDate":"2026-02-01T00:00:00Z","comments":[]}]}`},
+	}
+	c := newClient(t, &credential{tokens: []string{"p"}}, router(routes))
+	mr, err := c.GetMergeRequest(t.Context(), ref, 7)
+	require.NoError(t, err)
+	want := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	assert.Equal(t, want, mr.UpdatedAt)
+	assert.Equal(t, want, mr.LastActivityAt)
+
+	routes["/pullRequests/7/threads"] = fake{status: 500, body: `{"message":"down"}`}
+	mr, err = c.GetMergeRequest(t.Context(), ref, 7)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), mr.UpdatedAt, "falls back to creationDate")
+}
+
+func TestListFetchesFullDescriptionOnlyWhenTruncated(t *testing.T) {
+	long := strings.Repeat("x", 400)
+	full := long + " and the rest"
+	listBody := strings.Replace(prJSON("1", ""), `"description":"body"`, `"description":"`+long+`"`, 1) + "," + prJSON("2", "")
+	var singles []string
+	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/pullrequests"):
+			return fake{status: 200, body: `{"value":[` + listBody + `]}`}
+		case strings.HasSuffix(r.URL.Path, "/pullrequests/1"):
+			singles = append(singles, r.URL.Path)
+			return fake{status: 200, body: strings.Replace(prJSON("1", ""), `"description":"body"`, `"description":"`+full+`"`, 1)}
+		case strings.HasSuffix(r.URL.Path, "/threads"):
+			return fake{status: 200, body: `{"value":[]}`}
+		}
+		return fake{status: 404, body: `{}`}
+	})
+	mrs, err := c.ListOpenMergeRequests(t.Context(), ref)
+	require.NoError(t, err)
+	require.Len(t, mrs, 2)
+	assert.Equal(t, full, mrs[0].Body)
+	assert.Equal(t, "body", mrs[1].Body)
+	assert.Len(t, singles, 1)
+}
+
+func TestAbandonedIsClosed(t *testing.T) {
+	body := strings.Replace(prJSON("5", ""), `"status":"active"`, `"status":"abandoned","closedDate":"2026-01-03T00:00:00Z"`, 1)
+	c := newClient(t, &credential{tokens: []string{"p"}}, router(map[string]fake{"/pullrequests/5": {status: 200, body: body}, "/threads": {status: 200, body: `{"value":[]}`}}))
+	mr, err := c.GetMergeRequest(t.Context(), ref, 5)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", mr.State)
+	require.NotNil(t, mr.ClosedAt)
+	assert.Nil(t, mr.MergedAt)
+}
+
+func TestListStopsOnCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	c := newClient(t, &credential{tokens: []string{"p"}}, func(r *http.Request) fake {
+		if strings.HasSuffix(r.URL.Path, "/pullrequests") {
+			cancel()
+			return fake{status: 200, body: `{"value":[` + prJSON("1", "") + `]}`}
+		}
+		return fake{status: 200, body: `{"value":[]}`}
+	})
+	_, err := c.ListOpenMergeRequests(ctx, ref)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestConnectionDataCacheFollowsToken(t *testing.T) {
+	n := 0
+	cred := &credential{tokens: []string{"first"}}
+	c := newClient(t, cred, func(*http.Request) fake { n++; return fake{status: 200, body: connectionJSON} })
+	_, err := c.AuthenticatedUser(t.Context(), ref)
+	require.NoError(t, err)
+	cred.mu.Lock()
+	cred.tokens = []string{"second"}
+	cred.mu.Unlock()
+	_, err = c.AuthenticatedUser(t.Context(), ref)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "a new token refetches")
+}
+
+func TestServerErrorCarriesProviderAndMessage(t *testing.T) {
+	c := newClient(t, &credential{tokens: []string{"p"}}, func(*http.Request) fake { return fake{status: 503, body: `{"message":"try later"}`} })
+	_, err := c.GetRepository(t.Context(), ref)
+	var perr *platform.Error
+	require.ErrorAs(t, err, &perr)
+	assert.Equal(t, platform.KindAzureDevOps, perr.Provider)
+	assert.Equal(t, "dev.azure.com", perr.PlatformHost)
+	assert.ErrorContains(t, err, "try later")
 }
