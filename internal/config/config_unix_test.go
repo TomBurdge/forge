@@ -3,11 +3,19 @@
 package config
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/forge/internal/tokenauth"
 )
 
 func fakeCLIPath(dir, name string) string {
@@ -77,4 +85,89 @@ func resolveSleepBinary(t *testing.T) string {
 // in a /bin/sh script.
 func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+// setFakeAzCLI installs a fake `az` that records argv and the
+// AZURE_CORE_ONLY_SHOW_ERRORS value, then prints stdout and exits with code.
+func setFakeAzCLI(t *testing.T, stdout string, code int) (argvPath string) {
+	t.Helper()
+	dir := t.TempDir()
+	argvPath = filepath.Join(dir, "argv")
+	script := "#!/bin/sh\n" +
+		"printf '%s|%s\\n' \"$*\" \"$AZURE_CORE_ONLY_SHOW_ERRORS\" > " + shellSingleQuote(argvPath) + "\n" +
+		"printf '%s' " + shellSingleQuote(stdout) + "\n" +
+		fmt.Sprintf("exit %d\n", code)
+	writeFakeCLI(t, dir, "az", script)
+	return argvPath
+}
+
+func TestAzureCLITokenForHost(t *testing.T) {
+	cand := tokenauth.Candidate{Kind: tokenauth.SourceKindAzureCLI, Host: "dev.azure.com"}
+
+	t.Run("valid json", func(t *testing.T) {
+		argvPath := setFakeAzCLI(t,
+			`{"accessToken":"eyJ.a.b","expires_on":1797588557,"tokenType":"Bearer"}`, 0)
+		token, exp, err := AzureCLITokenForHost(t.Context(), cand)
+		require.NoError(t, err)
+		assert.Equal(t, "eyJ.a.b", token)
+		assert.True(t, time.Unix(1797588557, 0).Equal(exp))
+		argv, err := os.ReadFile(argvPath)
+		require.NoError(t, err)
+		assert.Equal(t,
+			"account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 -o json|true\n",
+			string(argv))
+	})
+	t.Run("exit status 1", func(t *testing.T) {
+		setFakeAzCLI(t, `{"accessToken":"eyJ.a.b","expires_on":1797588557}`, 1)
+		token, exp, err := AzureCLITokenForHost(t.Context(), cand)
+		require.NoError(t, err)
+		assert.Empty(t, token)
+		assert.True(t, exp.IsZero())
+	})
+	t.Run("not json", func(t *testing.T) {
+		setFakeAzCLI(t, "please log in", 0)
+		token, exp, err := AzureCLITokenForHost(t.Context(), cand)
+		require.NoError(t, err)
+		assert.Empty(t, token)
+		assert.True(t, exp.IsZero())
+	})
+	t.Run("foreign host runs nothing", func(t *testing.T) {
+		argvPath := setFakeAzCLI(t, `{"accessToken":"eyJ.a.b","expires_on":1797588557}`, 0)
+		token, exp, err := AzureCLITokenForHost(t.Context(),
+			tokenauth.Candidate{Kind: tokenauth.SourceKindAzureCLI, Host: "example.com"})
+		require.NoError(t, err)
+		assert.Empty(t, token)
+		assert.True(t, exp.IsZero())
+		assert.NoFileExists(t, argvPath)
+	})
+}
+
+func TestAzureCLITokenForHostIsBoundedByTimeout(t *testing.T) {
+	// Like the real az wrapper, the script keeps a child holding stdout open
+	// after it is killed; without WaitDelay Output() would wait for that child.
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	writeFakeCLI(t, dir, "az", "#!/bin/sh\n: > "+shellSingleQuote(started)+"\n"+resolveSleepBinary(t)+" 30\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		token, exp, err := AzureCLITokenForHost(ctx,
+			tokenauth.Candidate{Kind: tokenauth.SourceKindAzureCLI, Host: "dev.azure.com"})
+		assert.NoError(t, err)
+		assert.Empty(t, token)
+		assert.True(t, exp.IsZero())
+	}()
+	require.Eventually(t, func() bool { _, err := os.Stat(started); return err == nil },
+		5*time.Second, 10*time.Millisecond)
+	cancel()
+	require.Eventually(t, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}, 5*time.Second, 10*time.Millisecond, "AzureCLITokenForHost was not bounded by context cancellation")
 }

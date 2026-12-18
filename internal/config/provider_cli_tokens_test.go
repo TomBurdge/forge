@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -319,62 +318,4 @@ token_env = "GITEA_EXAMPLE_TOKEN"
 func TestProviderCLITokenForHostSkipsGitHub(t *testing.T) {
 	assert.Equal(t, tokenauth.SourceKind(""), cliSourceKindForPlatform("github"))
 	assert.Empty(t, providerCLITokenForHost("github", "github.com"))
-}
-
-// setFakeAzCLI installs a fake `az` that records argv and the
-// AZURE_CORE_ONLY_SHOW_ERRORS value, then prints stdout and exits with code.
-func setFakeAzCLI(t *testing.T, stdout string, code int) (argvPath string) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fake")
-	}
-	dir := t.TempDir()
-	argvPath = filepath.Join(dir, "argv")
-	script := "#!/bin/sh\n" +
-		"printf '%s|%s\\n' \"$*\" \"$AZURE_CORE_ONLY_SHOW_ERRORS\" > " + shellSingleQuote(argvPath) + "\n" +
-		"printf '%s' " + shellSingleQuote(stdout) + "\n" +
-		fmt.Sprintf("exit %d\n", code)
-	writeFakeCLI(t, dir, "az", script)
-	return argvPath
-}
-
-func TestAzureCLITokenForHost(t *testing.T) {
-	cand := tokenauth.Candidate{Kind: tokenauth.SourceKindAzureCLI, Host: "dev.azure.com"}
-
-	t.Run("valid json", func(t *testing.T) {
-		argvPath := setFakeAzCLI(t,
-			`{"accessToken":"eyJ.a.b","expires_on":1797588557,"tokenType":"Bearer"}`, 0)
-		token, exp, err := AzureCLITokenForHost(t.Context(), cand)
-		require.NoError(t, err)
-		assert.Equal(t, "eyJ.a.b", token)
-		assert.True(t, time.Unix(1797588557, 0).Equal(exp))
-		argv, err := os.ReadFile(argvPath)
-		require.NoError(t, err)
-		assert.Equal(t,
-			"account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 -o json|true\n",
-			string(argv))
-	})
-	t.Run("exit status 1", func(t *testing.T) {
-		setFakeAzCLI(t, `{"accessToken":"eyJ.a.b","expires_on":1797588557}`, 1)
-		token, exp, err := AzureCLITokenForHost(t.Context(), cand)
-		require.NoError(t, err)
-		assert.Empty(t, token)
-		assert.True(t, exp.IsZero())
-	})
-	t.Run("not json", func(t *testing.T) {
-		setFakeAzCLI(t, "please log in", 0)
-		token, exp, err := AzureCLITokenForHost(t.Context(), cand)
-		require.NoError(t, err)
-		assert.Empty(t, token)
-		assert.True(t, exp.IsZero())
-	})
-	t.Run("foreign host runs nothing", func(t *testing.T) {
-		argvPath := setFakeAzCLI(t, `{"accessToken":"eyJ.a.b","expires_on":1797588557}`, 0)
-		token, exp, err := AzureCLITokenForHost(t.Context(),
-			tokenauth.Candidate{Kind: tokenauth.SourceKindAzureCLI, Host: "example.com"})
-		require.NoError(t, err)
-		assert.Empty(t, token)
-		assert.True(t, exp.IsZero())
-		assert.NoFileExists(t, argvPath)
-	})
 }

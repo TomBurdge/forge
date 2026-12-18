@@ -94,6 +94,9 @@ func AzureCLITokenForHost(
 		"AZURE_CORE_NO_COLOR=true",
 		"AZURE_CORE_COLLECT_TELEMETRY=false",
 	)
+	// The az wrapper script runs python as a child; after the context kills
+	// the wrapper, WaitDelay stops Output() waiting on that orphan's stdout.
+	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
 		return "", time.Time{}, nil
